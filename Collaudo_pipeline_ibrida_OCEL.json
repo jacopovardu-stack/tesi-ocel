@@ -1,0 +1,88 @@
+{
+  "ordinato": {
+    "acquisiti": 21008,
+    "elaborati": 21008,
+    "taglio_stati": 21007,
+    "stati_verificati": 2000,
+    "movimenti_verificati": 1570,
+    "eventi_in_attesa_di_sequenza": 0,
+    "ordini_in_attesa_di_pubblicazione": 0,
+    "apertura_p95_da_emissione_secondi_virtuali": 0.0,
+    "apertura_p95_da_ingresso_secondi_virtuali": 0.0,
+    "chiusura_p95_da_emissione_secondi_virtuali": 0.0,
+    "chiusura_p95_da_ingresso_secondi_virtuali": 0.0,
+    "completamento_p95_da_emissione_secondi_virtuali": 57.05,
+    "completamento_p95_da_ingresso_secondi_virtuali": 57.05,
+    "clock": "virtuale",
+    "journal": "wal",
+    "versione_sqlite": "3.53.1",
+    "fattore": 60.0,
+    "finestra_secondi": 60.0,
+    "ritarda_evento": null,
+    "secondi_esecuzione": 23.497984499999802
+  },
+  "perturbato": {
+    "acquisiti": 21008,
+    "elaborati": 21008,
+    "taglio_stati": 21007,
+    "stati_verificati": 2000,
+    "movimenti_verificati": 1570,
+    "eventi_in_attesa_di_sequenza": 0,
+    "ordini_in_attesa_di_pubblicazione": 0,
+    "apertura_p95_da_emissione_secondi_virtuali": 0.0,
+    "apertura_p95_da_ingresso_secondi_virtuali": 0.0,
+    "chiusura_p95_da_emissione_secondi_virtuali": 0.0,
+    "chiusura_p95_da_ingresso_secondi_virtuali": 0.0,
+    "completamento_p95_da_emissione_secondi_virtuali": 57.283333333,
+    "completamento_p95_da_ingresso_secondi_virtuali": 57.283333333,
+    "clock": "virtuale",
+    "journal": "wal",
+    "versione_sqlite": "3.53.1",
+    "fattore": 60.0,
+    "finestra_secondi": 60.0,
+    "ritarda_evento": [
+      "create_p-660026",
+      "deliver_p-660026"
+    ],
+    "secondi_esecuzione": 23.200043200000437
+  },
+  "arresti": {
+    "prima": {
+      "acquisiti": 802,
+      "elaborati": 726,
+      "taglio_stati": 597,
+      "stati_verificati": 70,
+      "movimenti_verificati": 9,
+      "eventi_in_attesa_di_sequenza": 76,
+      "ordini_in_attesa_di_pubblicazione": 43,
+      "movimenti_del_fallimento": 0
+    },
+    "dopo": {
+      "acquisiti": 802,
+      "elaborati": 727,
+      "taglio_stati": 597,
+      "stati_verificati": 70,
+      "movimenti_verificati": 12,
+      "eventi_in_attesa_di_sequenza": 75,
+      "ordini_in_attesa_di_pubblicazione": 43,
+      "movimenti_del_fallimento": 3
+    }
+  },
+  "batch_concorrente": {
+    "taglio_lettore_persistente": 732,
+    "acquisiti": 802,
+    "elaborati": 742,
+    "taglio_stati": 597,
+    "stati_verificati": 70,
+    "movimenti_verificati": 12,
+    "eventi_in_attesa_di_sequenza": 60,
+    "ordini_in_attesa_di_pubblicazione": 46
+  },
+  "sequenza": {
+    "posizione_creazione_ritardata": 598,
+    "posizione_fallimento": 727,
+    "attesa_apertura_dall_ingresso_secondi_virtuali": 1430.666666668,
+    "duplicato_identico_ignorato": true,
+    "duplicato_contenuto_diverso_rifiutato": true
+  }
+}

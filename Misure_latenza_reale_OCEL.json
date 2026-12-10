@@ -1,0 +1,130 @@
+{
+  "ordine": "o-990018",
+  "evento_fallimento": "fail_p-660026_5",
+  "evento_consegna": "deliver_p-660026",
+  "sorgente_sha256": "bec5e88bc9275894a0e29d506a3916925022a61a760a82756e85bd4161a54920",
+  "versione_sqlite": "3.53.1",
+  "journal": "wal",
+  "synchronous": "FULL",
+  "clock": "reale sul tratto misurato",
+  "eventi_prefisso_precaricati": 726,
+  "eventi_tratto_misurato": 76,
+  "finestra_ms": 1000.0,
+  "intervallo_lettura_richiesto_ms": 5.0,
+  "fallimento_previsto_ms": 100.0,
+  "consegna_prevista_ms": 600.0,
+  "statistiche_ms": {
+    "apertura_da_ingresso_ms": {
+      "minimo": 4.0846,
+      "mediana": 8.4253,
+      "massimo": 16.9681
+    },
+    "chiusura_da_ingresso_ms": {
+      "minimo": 2.0968,
+      "mediana": 8.71295,
+      "massimo": 16.5865
+    },
+    "completamento_da_ingresso_ms": {
+      "minimo": 401.0069,
+      "mediana": 405.46540000000005,
+      "massimo": 414.8243
+    },
+    "anticipo_apertura_sulla_consegna_ms": {
+      "minimo": 483.2073,
+      "mediana": 491.49440000000004,
+      "massimo": 495.9605
+    },
+    "completamento_dal_confine_finestra_ms": {
+      "minimo": 1.2111,
+      "mediana": 5.73095,
+      "massimo": 15.0823
+    },
+    "intervallo_massimo_tra_letture_ms": {
+      "minimo": 16.517,
+      "mediana": 16.57695,
+      "massimo": 16.7475
+    }
+  },
+  "prove": [
+    {
+      "apertura_da_ingresso_ms": 9.6205,
+      "chiusura_da_ingresso_ms": 12.1149,
+      "completamento_da_ingresso_ms": 405.4698,
+      "anticipo_apertura_sulla_consegna_ms": 490.3528,
+      "completamento_dal_confine_finestra_ms": 5.8269,
+      "intervallo_massimo_tra_letture_ms": 16.5991
+    },
+    {
+      "apertura_da_ingresso_ms": 15.5867,
+      "chiusura_da_ingresso_ms": 14.6144,
+      "completamento_da_ingresso_ms": 404.1394,
+      "anticipo_apertura_sulla_consegna_ms": 484.0926,
+      "completamento_dal_confine_finestra_ms": 4.2986,
+      "intervallo_massimo_tra_letture_ms": 16.5318
+    },
+    {
+      "apertura_da_ingresso_ms": 15.5656,
+      "chiusura_da_ingresso_ms": 4.0643,
+      "completamento_da_ingresso_ms": 408.1228,
+      "anticipo_apertura_sulla_consegna_ms": 484.3281,
+      "completamento_dal_confine_finestra_ms": 8.3717,
+      "intervallo_massimo_tra_letture_ms": 16.576
+    },
+    {
+      "apertura_da_ingresso_ms": 4.6146,
+      "chiusura_da_ingresso_ms": 6.6084,
+      "completamento_da_ingresso_ms": 401.0069,
+      "anticipo_apertura_sulla_consegna_ms": 495.3309,
+      "completamento_dal_confine_finestra_ms": 1.2111,
+      "intervallo_massimo_tra_letture_ms": 16.7475
+    },
+    {
+      "apertura_da_ingresso_ms": 15.2646,
+      "chiusura_da_ingresso_ms": 16.5865,
+      "completamento_da_ingresso_ms": 410.4377,
+      "anticipo_apertura_sulla_consegna_ms": 484.3807,
+      "completamento_dal_confine_finestra_ms": 10.6529,
+      "intervallo_massimo_tra_letture_ms": 16.6133
+    },
+    {
+      "apertura_da_ingresso_ms": 4.0846,
+      "chiusura_da_ingresso_ms": 2.0968,
+      "completamento_da_ingresso_ms": 411.3203,
+      "anticipo_apertura_sulla_consegna_ms": 495.9605,
+      "completamento_dal_confine_finestra_ms": 11.4765,
+      "intervallo_massimo_tra_letture_ms": 16.5411
+    },
+    {
+      "apertura_da_ingresso_ms": 16.9681,
+      "chiusura_da_ingresso_ms": 3.5801,
+      "completamento_da_ingresso_ms": 414.8243,
+      "anticipo_apertura_sulla_consegna_ms": 483.2073,
+      "completamento_dal_confine_finestra_ms": 15.0823,
+      "intervallo_massimo_tra_letture_ms": 16.5713
+    },
+    {
+      "apertura_da_ingresso_ms": 5.622,
+      "chiusura_da_ingresso_ms": 10.0922,
+      "completamento_da_ingresso_ms": 405.461,
+      "anticipo_apertura_sulla_consegna_ms": 494.4994,
+      "completamento_dal_confine_finestra_ms": 5.635,
+      "intervallo_massimo_tra_letture_ms": 16.5779
+    },
+    {
+      "apertura_da_ingresso_ms": 7.1277,
+      "chiusura_da_ingresso_ms": 9.0815,
+      "completamento_da_ingresso_ms": 404.0916,
+      "anticipo_apertura_sulla_consegna_ms": 492.636,
+      "completamento_dal_confine_finestra_ms": 4.192,
+      "intervallo_massimo_tra_letture_ms": 16.6036
+    },
+    {
+      "apertura_da_ingresso_ms": 7.2301,
+      "chiusura_da_ingresso_ms": 8.3444,
+      "completamento_da_ingresso_ms": 401.2663,
+      "anticipo_apertura_sulla_consegna_ms": 492.7181,
+      "completamento_dal_confine_finestra_ms": 1.537,
+      "intervallo_massimo_tra_letture_ms": 16.517
+    }
+  ]
+}

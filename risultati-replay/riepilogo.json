@@ -1,0 +1,84 @@
+{
+  "clock": "virtuale",
+  "fattore": 60.0,
+  "finestra_secondi": 60.0,
+  "origine_storica_utc": "2023-04-03T10:08:18+00:00",
+  "fine_storica_utc": "2024-06-04T18:12:07+00:00",
+  "orizzonte_replay_secondi": 616803.816666667,
+  "eventi": 21008,
+  "eventi_per_tipo": {
+    "confirm order": 2000,
+    "create package": 1128,
+    "failed delivery": 311,
+    "item out of stock": 1544,
+    "package delivered": 1128,
+    "pay order": 2000,
+    "payment reminder": 566,
+    "pick item": 7659,
+    "place order": 2000,
+    "reorder item": 1544,
+    "send package": 1128
+  },
+  "ordini_verificati": 2000,
+  "ordini_multicollo": 1478,
+  "caso_o-990018": "PASS",
+  "riferimento_sql": "PASS",
+  "modalita": {
+    "event-driven": {
+      "eventi_o_finestre_elaborate": 21008,
+      "transizioni_logiche": 11645,
+      "stati_pubblicati": 11645,
+      "indicatori": {
+        "prima_consegna": {
+          "totale": 2000,
+          "visibili": 2000,
+          "non_visibili": 0,
+          "mediana_secondi": 0.0,
+          "p95_secondi": 0.0
+        },
+        "ordine_completo": {
+          "totale": 2000,
+          "visibili": 2000,
+          "non_visibili": 0,
+          "mediana_secondi": 0.0,
+          "p95_secondi": 0.0
+        },
+        "eccezione_aperta": {
+          "totale": 785,
+          "visibili": 785,
+          "non_visibili": 0,
+          "mediana_secondi": 0.0,
+          "p95_secondi": 0.0
+        }
+      }
+    },
+    "micro-batch": {
+      "eventi_o_finestre_elaborate": 4042,
+      "transizioni_logiche": 11645,
+      "stati_pubblicati": 11583,
+      "indicatori": {
+        "prima_consegna": {
+          "totale": 2000,
+          "visibili": 2000,
+          "non_visibili": 0,
+          "mediana_secondi": 29.983333333,
+          "p95_secondi": 57.05
+        },
+        "ordine_completo": {
+          "totale": 2000,
+          "visibili": 2000,
+          "non_visibili": 0,
+          "mediana_secondi": 29.7083333335,
+          "p95_secondi": 57.05
+        },
+        "eccezione_aperta": {
+          "totale": 785,
+          "visibili": 753,
+          "non_visibili": 32,
+          "mediana_secondi": 30.083333333,
+          "p95_secondi": 57.266666667
+        }
+      }
+    }
+  }
+}

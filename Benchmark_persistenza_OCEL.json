@@ -1,0 +1,207 @@
+{
+  "fattore": 60,
+  "eventi": 21008,
+  "ordini_verificati_per_prova": 2000,
+  "versione_sqlite": "3.50.4",
+  "configurazione": "WAL, synchronous=FULL",
+  "checkpoint_finale_incluso": true,
+  "finestra_0": "event-driven",
+  "scenari": {
+    "0": {
+      "mediane": {
+        "tempo_secondi": 1.86352235,
+        "cpu_secondi": 0.6875,
+        "wal_byte_pre_checkpoint": 27830632.0,
+        "operazioni_scrittura_processo": 13552.0,
+        "byte_scrittura_processo": 27998568.0,
+        "stati_scritti": 11645.0,
+        "transazioni": 4567.0
+      },
+      "prove": [
+        {
+          "tempo_secondi": 1.9383404,
+          "cpu_secondi": 0.65625,
+          "wal_byte_pre_checkpoint": 27830632,
+          "operazioni_scrittura_processo": 13552,
+          "byte_scrittura_processo": 27998568,
+          "stati_scritti": 11645,
+          "transazioni": 4567
+        },
+        {
+          "tempo_secondi": 1.8995606,
+          "cpu_secondi": 0.703125,
+          "wal_byte_pre_checkpoint": 27830632,
+          "operazioni_scrittura_processo": 13552,
+          "byte_scrittura_processo": 27998568,
+          "stati_scritti": 11645,
+          "transazioni": 4567
+        },
+        {
+          "tempo_secondi": 1.8274841,
+          "cpu_secondi": 0.671875,
+          "wal_byte_pre_checkpoint": 27830632,
+          "operazioni_scrittura_processo": 13552,
+          "byte_scrittura_processo": 27998568,
+          "stati_scritti": 11645,
+          "transazioni": 4567
+        },
+        {
+          "tempo_secondi": 1.7838645,
+          "cpu_secondi": 0.71875,
+          "wal_byte_pre_checkpoint": 27830632,
+          "operazioni_scrittura_processo": 13552,
+          "byte_scrittura_processo": 27998568,
+          "stati_scritti": 11645,
+          "transazioni": 4567
+        }
+      ]
+    },
+    "5": {
+      "mediane": {
+        "tempo_secondi": 1.7649328,
+        "cpu_secondi": 0.5625,
+        "wal_byte_pre_checkpoint": 27035472.0,
+        "operazioni_scrittura_processo": 13166.0,
+        "byte_scrittura_processo": 27203408.0,
+        "stati_scritti": 11634.0,
+        "transazioni": 4388.0
+      },
+      "prove": [
+        {
+          "tempo_secondi": 1.8434113,
+          "cpu_secondi": 0.5625,
+          "wal_byte_pre_checkpoint": 27035472,
+          "operazioni_scrittura_processo": 13166,
+          "byte_scrittura_processo": 27203408,
+          "stati_scritti": 11634,
+          "transazioni": 4388
+        },
+        {
+          "tempo_secondi": 1.7999343,
+          "cpu_secondi": 0.703125,
+          "wal_byte_pre_checkpoint": 27035472,
+          "operazioni_scrittura_processo": 13166,
+          "byte_scrittura_processo": 27203408,
+          "stati_scritti": 11634,
+          "transazioni": 4388
+        },
+        {
+          "tempo_secondi": 1.7270275,
+          "cpu_secondi": 0.515625,
+          "wal_byte_pre_checkpoint": 27035472,
+          "operazioni_scrittura_processo": 13166,
+          "byte_scrittura_processo": 27203408,
+          "stati_scritti": 11634,
+          "transazioni": 4388
+        },
+        {
+          "tempo_secondi": 1.7299313,
+          "cpu_secondi": 0.5625,
+          "wal_byte_pre_checkpoint": 27035472,
+          "operazioni_scrittura_processo": 13166,
+          "byte_scrittura_processo": 27203408,
+          "stati_scritti": 11634,
+          "transazioni": 4388
+        }
+      ]
+    },
+    "60": {
+      "mediane": {
+        "tempo_secondi": 1.2291052,
+        "cpu_secondi": 0.3984375,
+        "wal_byte_pre_checkpoint": 20505272.0,
+        "operazioni_scrittura_processo": 9996.0,
+        "byte_scrittura_processo": 20673208.0,
+        "stati_scritti": 11583.0,
+        "transazioni": 2952.0
+      },
+      "prove": [
+        {
+          "tempo_secondi": 1.2440603,
+          "cpu_secondi": 0.34375,
+          "wal_byte_pre_checkpoint": 20505272,
+          "operazioni_scrittura_processo": 9996,
+          "byte_scrittura_processo": 20673208,
+          "stati_scritti": 11583,
+          "transazioni": 2952
+        },
+        {
+          "tempo_secondi": 1.2366798,
+          "cpu_secondi": 0.390625,
+          "wal_byte_pre_checkpoint": 20505272,
+          "operazioni_scrittura_processo": 9996,
+          "byte_scrittura_processo": 20673208,
+          "stati_scritti": 11583,
+          "transazioni": 2952
+        },
+        {
+          "tempo_secondi": 1.1938561,
+          "cpu_secondi": 0.609375,
+          "wal_byte_pre_checkpoint": 20505272,
+          "operazioni_scrittura_processo": 9996,
+          "byte_scrittura_processo": 20673208,
+          "stati_scritti": 11583,
+          "transazioni": 2952
+        },
+        {
+          "tempo_secondi": 1.2215306,
+          "cpu_secondi": 0.40625,
+          "wal_byte_pre_checkpoint": 20505272,
+          "operazioni_scrittura_processo": 9996,
+          "byte_scrittura_processo": 20673208,
+          "stati_scritti": 11583,
+          "transazioni": 2952
+        }
+      ]
+    },
+    "300": {
+      "mediane": {
+        "tempo_secondi": 0.5057102499999999,
+        "cpu_secondi": 0.1875,
+        "wal_byte_pre_checkpoint": 10806792.0,
+        "operazioni_scrittura_processo": 5288.0,
+        "byte_scrittura_processo": 10974728.0,
+        "stati_scritti": 11346.0,
+        "transazioni": 1145.0
+      },
+      "prove": [
+        {
+          "tempo_secondi": 0.5030794,
+          "cpu_secondi": 0.140625,
+          "wal_byte_pre_checkpoint": 10806792,
+          "operazioni_scrittura_processo": 5288,
+          "byte_scrittura_processo": 10974728,
+          "stati_scritti": 11346,
+          "transazioni": 1145
+        },
+        {
+          "tempo_secondi": 0.4962091,
+          "cpu_secondi": 0.171875,
+          "wal_byte_pre_checkpoint": 10806792,
+          "operazioni_scrittura_processo": 5288,
+          "byte_scrittura_processo": 10974728,
+          "stati_scritti": 11346,
+          "transazioni": 1145
+        },
+        {
+          "tempo_secondi": 0.5190789,
+          "cpu_secondi": 0.25,
+          "wal_byte_pre_checkpoint": 10806792,
+          "operazioni_scrittura_processo": 5288,
+          "byte_scrittura_processo": 10974728,
+          "stati_scritti": 11346,
+          "transazioni": 1145
+        },
+        {
+          "tempo_secondi": 0.5083411,
+          "cpu_secondi": 0.203125,
+          "wal_byte_pre_checkpoint": 10806792,
+          "operazioni_scrittura_processo": 5288,
+          "byte_scrittura_processo": 10974728,
+          "stati_scritti": 11346,
+          "transazioni": 1145
+        }
+      ]
+    }
+  }
+}
