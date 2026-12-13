@@ -191,11 +191,15 @@ Premi **Flusso 60 s** nella demo grafica o aprilo direttamente da PowerShell.
 ```
 
 La finestra riproduce i 20 eventi del log dalle 15:00 alle 17:00 UTC del
-20 febbraio 2024. Un'ora storica occupa 60 secondi a schermo. L'orologio mostra
-l'ora raggiunta nel log e il contatore indica quanti eventi attendono la chiusura
-della finestra. **Log UTC** riporta l'ora originale di ciascun evento e **Visibile
-UTC** l'ora a cui il replay rende visibile la riga, espressa sullo stesso orologio
-storico. **Pausa** ferma la riproduzione.
+20 febbraio 2024. Un'ora storica equivale a 60 secondi sul clock del replay.
+La visualizzazione scorre a 1,25× rispetto a quel clock. Ogni finestra dura
+48 secondi a schermo e la demo completa circa 1 minuto e 36 secondi. Usa
+`--velocita-schermo 1` per impiegare 60 secondi a schermo per finestra.
+
+L'orologio mostra l'ora raggiunta nel log e il contatore indica quanti eventi
+attendono la chiusura della finestra. **Log UTC** riporta l'ora originale di
+ciascun evento e **Visibile UTC** l'ora di pubblicazione sullo stesso orologio
+storico. La barra avanza sul clock del replay. **Pausa** ferma la riproduzione.
 
 Il replay mostra due usi dello stesso flusso. **Event-driven · Avvisi** registra
 subito un avviso in `eventi_event_driven` per ogni articolo esaurito e ogni
@@ -213,21 +217,29 @@ e un sollecito di pagamento. Il secondo lotto contiene 7 eventi.
 La colonna `numero_transazione` permette di verificare i gruppi. `storico_utc`
 è il tempo dell'evento, `emissione_replay_ns` e `visibilita_replay_ns` sono tempi
 dal principio del tratto riprodotto e `scrittura_utc` è l'ora effettiva usata per
-registrare la scrittura SQLite.
+registrare la scrittura SQLite. Le griglie rileggono le righe confermate e
+mostrano in basso l'ora dell'ultima scrittura.
 
 La modalità **Flusso 60 s** scrive sempre in `output_demo_sqlite/replay_flusso.sqlite`.
 Ogni avvio registra una riga in `esecuzioni_replay` con un nuovo `run_id`,
-gli orari, la regola di avviso e lo stato dell'esecuzione. Le tabelle degli
+gli orari, `velocita_schermo`, la regola di avviso e lo stato dell'esecuzione.
+Il fattore del replay e la durata della finestra sono parametri sperimentali
+distinti dalla velocità di visualizzazione. Le tabelle degli
 eventi conservano le righe delle diverse prove, mentre la finestra mostra
 quelle dell'esecuzione indicata in basso. In DBeaver basta una connessione
 **SQLite** al percorso dell'archivio riportato nella finestra.
 
 Fai doppio clic su una tabella e apri la scheda **Dati**. Premi **F5** per
 aggiornare la griglia dopo una scrittura. Nell'editor SQL, **Ctrl+Invio** esegue
-la query sotto il cursore.
+la query sotto il cursore. La vista `confronto_avvisi` mostra l'avviso appena è
+confermato. `scrittura_lotto_utc` si valorizza al commit del micro-batch.
 
 ```sql
 SELECT * FROM esecuzioni_replay ORDER BY run_id DESC;
+
+SELECT * FROM confronto_avvisi
+WHERE run_id = (SELECT MAX(run_id) FROM esecuzioni_replay)
+ORDER BY scrittura_avviso_utc;
 
 SELECT run_id, numero_transazione, COUNT(*) AS eventi
 FROM eventi_micro_batch

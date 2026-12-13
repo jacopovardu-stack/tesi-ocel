@@ -1,0 +1,222 @@
+{
+  "eventi": 21008,
+  "fattore": 60.0,
+  "versione_sqlite": "3.50.4",
+  "finestra_fase_secondi": 0.0,
+  "ordini_verificati_per_prova": 2000,
+  "record_registro_verificati_per_prova": 1570,
+  "durabilita": "SQLite WAL, synchronous=FULL, checkpoint TRUNCATE incluso",
+  "perimetro_misura": "Scrittura e checkpoint su database nuovo con transazioni già preparate",
+  "scenari": {
+    "event-driven": {
+      "finestra_secondi": 0.0,
+      "transazioni": 4567,
+      "stati_scritti": 11645,
+      "aperture_registrate": 785,
+      "chiusure_registrate": 785,
+      "p95_visibilita_apertura_secondi_virtuali": 0.0,
+      "p95_visibilita_chiusura_secondi_virtuali": 0.0,
+      "p95_visibilita_completamento_secondi_virtuali": 0.0,
+      "prove": [
+        {
+          "tempo_secondi": 1.9112841999994998,
+          "cpu_secondi": 0.734375,
+          "wal_byte_pre_checkpoint": 44664952
+        },
+        {
+          "tempo_secondi": 1.8984012000000803,
+          "cpu_secondi": 0.609375,
+          "wal_byte_pre_checkpoint": 44664952
+        },
+        {
+          "tempo_secondi": 1.931329299999561,
+          "cpu_secondi": 0.71875,
+          "wal_byte_pre_checkpoint": 44664952
+        },
+        {
+          "tempo_secondi": 1.8748331000006146,
+          "cpu_secondi": 0.5625,
+          "wal_byte_pre_checkpoint": 44664952
+        },
+        {
+          "tempo_secondi": 1.8974892000005639,
+          "cpu_secondi": 0.734375,
+          "wal_byte_pre_checkpoint": 44664952
+        }
+      ],
+      "mediane": {
+        "tempo_secondi": 1.8984012000000803,
+        "cpu_secondi": 0.71875,
+        "wal_byte_pre_checkpoint": 44664952
+      }
+    },
+    "micro-batch-60s": {
+      "finestra_secondi": 60.0,
+      "transazioni": 2952,
+      "stati_scritti": 11583,
+      "aperture_registrate": 785,
+      "chiusure_registrate": 785,
+      "p95_visibilita_apertura_secondi_virtuali": 57.066666667,
+      "p95_visibilita_chiusura_secondi_virtuali": 57.05,
+      "p95_visibilita_completamento_secondi_virtuali": 57.05,
+      "prove": [
+        {
+          "tempo_secondi": 1.2473516999998537,
+          "cpu_secondi": 0.421875,
+          "wal_byte_pre_checkpoint": 36911112
+        },
+        {
+          "tempo_secondi": 1.268924899999547,
+          "cpu_secondi": 0.53125,
+          "wal_byte_pre_checkpoint": 36911112
+        },
+        {
+          "tempo_secondi": 1.2183419000011781,
+          "cpu_secondi": 0.484375,
+          "wal_byte_pre_checkpoint": 36911112
+        },
+        {
+          "tempo_secondi": 1.3251156000005722,
+          "cpu_secondi": 0.40625,
+          "wal_byte_pre_checkpoint": 36911112
+        },
+        {
+          "tempo_secondi": 1.2366781000000628,
+          "cpu_secondi": 0.421875,
+          "wal_byte_pre_checkpoint": 36911112
+        }
+      ],
+      "mediane": {
+        "tempo_secondi": 1.2473516999998537,
+        "cpu_secondi": 0.421875,
+        "wal_byte_pre_checkpoint": 36911112
+      }
+    },
+    "ibrido-60s": {
+      "finestra_secondi": 60.0,
+      "transazioni": 3380,
+      "stati_scritti": 11583,
+      "aperture_registrate": 785,
+      "chiusure_registrate": 785,
+      "p95_visibilita_apertura_secondi_virtuali": 0.0,
+      "p95_visibilita_chiusura_secondi_virtuali": 0.0,
+      "p95_visibilita_completamento_secondi_virtuali": 57.05,
+      "prove": [
+        {
+          "tempo_secondi": 1.390373999998701,
+          "cpu_secondi": 0.453125,
+          "wal_byte_pre_checkpoint": 37199512
+        },
+        {
+          "tempo_secondi": 1.4137807999995857,
+          "cpu_secondi": 0.46875,
+          "wal_byte_pre_checkpoint": 37199512
+        },
+        {
+          "tempo_secondi": 1.4411612000003515,
+          "cpu_secondi": 0.5625,
+          "wal_byte_pre_checkpoint": 37199512
+        },
+        {
+          "tempo_secondi": 1.389135699999315,
+          "cpu_secondi": 0.53125,
+          "wal_byte_pre_checkpoint": 37199512
+        },
+        {
+          "tempo_secondi": 1.4029166999989684,
+          "cpu_secondi": 0.484375,
+          "wal_byte_pre_checkpoint": 37199512
+        }
+      ],
+      "mediane": {
+        "tempo_secondi": 1.4029166999989684,
+        "cpu_secondi": 0.484375,
+        "wal_byte_pre_checkpoint": 37199512
+      }
+    },
+    "micro-batch-300s": {
+      "finestra_secondi": 300.0,
+      "transazioni": 1145,
+      "stati_scritti": 11346,
+      "aperture_registrate": 785,
+      "chiusure_registrate": 785,
+      "p95_visibilita_apertura_secondi_virtuali": 286.916666667,
+      "p95_visibilita_chiusura_secondi_virtuali": 277.766666667,
+      "p95_visibilita_completamento_secondi_virtuali": 281.733333333,
+      "prove": [
+        {
+          "tempo_secondi": 0.508372700000109,
+          "cpu_secondi": 0.1875,
+          "wal_byte_pre_checkpoint": 22153272
+        },
+        {
+          "tempo_secondi": 0.5440013000006729,
+          "cpu_secondi": 0.21875,
+          "wal_byte_pre_checkpoint": 22153272
+        },
+        {
+          "tempo_secondi": 0.5326934000004258,
+          "cpu_secondi": 0.28125,
+          "wal_byte_pre_checkpoint": 22153272
+        },
+        {
+          "tempo_secondi": 0.5123406999991857,
+          "cpu_secondi": 0.265625,
+          "wal_byte_pre_checkpoint": 22153272
+        },
+        {
+          "tempo_secondi": 0.50728909999998,
+          "cpu_secondi": 0.171875,
+          "wal_byte_pre_checkpoint": 22153272
+        }
+      ],
+      "mediane": {
+        "tempo_secondi": 0.5123406999991857,
+        "cpu_secondi": 0.21875,
+        "wal_byte_pre_checkpoint": 22153272
+      }
+    },
+    "ibrido-300s": {
+      "finestra_secondi": 300.0,
+      "transazioni": 1573,
+      "stati_scritti": 11346,
+      "aperture_registrate": 785,
+      "chiusure_registrate": 785,
+      "p95_visibilita_apertura_secondi_virtuali": 0.0,
+      "p95_visibilita_chiusura_secondi_virtuali": 0.0,
+      "p95_visibilita_completamento_secondi_virtuali": 281.733333333,
+      "prove": [
+        {
+          "tempo_secondi": 0.6922090000007302,
+          "cpu_secondi": 0.171875,
+          "wal_byte_pre_checkpoint": 23129712
+        },
+        {
+          "tempo_secondi": 0.6701673999996274,
+          "cpu_secondi": 0.265625,
+          "wal_byte_pre_checkpoint": 23129712
+        },
+        {
+          "tempo_secondi": 0.7036788999994315,
+          "cpu_secondi": 0.25,
+          "wal_byte_pre_checkpoint": 23129712
+        },
+        {
+          "tempo_secondi": 0.6874846999999136,
+          "cpu_secondi": 0.3125,
+          "wal_byte_pre_checkpoint": 23129712
+        },
+        {
+          "tempo_secondi": 0.6704246999997849,
+          "cpu_secondi": 0.296875,
+          "wal_byte_pre_checkpoint": 23129712
+        }
+      ],
+      "mediane": {
+        "tempo_secondi": 0.6874846999999136,
+        "cpu_secondi": 0.265625,
+        "wal_byte_pre_checkpoint": 23129712
+      }
+    }
+  }
+}

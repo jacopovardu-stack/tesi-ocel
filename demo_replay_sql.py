@@ -9,11 +9,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from demo_replay_flusso import VELOCITA_SCHERMO_FLUSSO, interfaccia_flusso
 from demo_replay_ocel import (
     CONSEGNA_FINALE, FALLIMENTO, FATTORE_REPLAY, FINESTRA_NS, ORDINE,
     PRIMA_CONSEGNA, VELOCITA_SCHERMO,
 )
-from replay_ocel import NS, avvia_event_driven, avvia_micro_batch, carica, pianifica, verifica
+from replay_ocel import NS, avvia_event_driven, avvia_micro_batch, carica, numero_positivo, pianifica, verifica
 
 
 RADICE = Path(__file__).resolve().parent
@@ -144,7 +145,7 @@ def esporta(percorso, origine, azioni):
                 scrivi(db, tabella, riga, origine)
 
 
-def interfaccia(database, cartella, ordine_iniziale=ORDINE):
+def interfaccia(database, cartella, ordine_iniziale=ORDINE, *, velocita_flusso=VELOCITA_SCHERMO_FLUSSO):
     # L'esportazione e il collaudo SQL possono funzionare anche senza un display.
     import tkinter as tk
     from tkinter import ttk
@@ -247,9 +248,7 @@ def interfaccia(database, cartella, ordine_iniziale=ORDINE):
             ttk.Button(piede, text="Flusso 60 s", style="Azione.TButton", command=self.apri_flusso).pack(side="right", padx=(8, 0))
 
         def apri_flusso(self):
-            from demo_replay_flusso import interfaccia_flusso
-
-            interfaccia_flusso(database, cartella, genitore=self.root)
+            interfaccia_flusso(database, cartella, genitore=self.root, velocita_schermo=velocita_flusso)
 
         def avvia(self):
             try:
@@ -369,6 +368,8 @@ def main():
     parser.add_argument("--database", type=Path, default=RADICE / "data/order-management.sqlite")
     parser.add_argument("--cartella-output", type=Path, default=RADICE / "output_demo_sqlite")
     parser.add_argument("--ordine", choices=CASI, default=ORDINE)
+    parser.add_argument("--velocita-schermo", type=numero_positivo, default=VELOCITA_SCHERMO_FLUSSO,
+                        help="Velocità di visualizzazione del flusso. Il valore 1 usa il clock del replay.")
     modalita = parser.add_mutually_exclusive_group()
     modalita.add_argument("--esporta", type=Path, help="Crea un database di prova senza aprire la finestra.")
     modalita.add_argument("--flusso", action="store_true",
@@ -376,11 +377,10 @@ def main():
     args = parser.parse_args()
     try:
         if args.flusso:
-            from demo_replay_flusso import interfaccia_flusso
-
-            interfaccia_flusso(args.database, args.cartella_output.resolve())
+            interfaccia_flusso(args.database, args.cartella_output.resolve(), velocita_schermo=args.velocita_schermo)
         elif args.esporta is None:
-            interfaccia(args.database, args.cartella_output.resolve(), args.ordine)
+            interfaccia(args.database, args.cartella_output.resolve(), args.ordine,
+                        velocita_flusso=args.velocita_schermo)
         else:
             origine, azioni, _, _ = prepara(args.database, args.ordine)
             esporta(args.esporta.resolve(), origine, azioni)

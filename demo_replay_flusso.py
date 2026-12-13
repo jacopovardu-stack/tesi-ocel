@@ -14,6 +14,7 @@ INIZIO = datetime(2024, 2, 20, 15, tzinfo=timezone.utc)
 NUMERO_FINESTRE = 2
 FINESTRA_NS = 60 * NS
 DURATA_NS = NUMERO_FINESTRE * FINESTRA_NS
+VELOCITA_SCHERMO_FLUSSO = 1.25
 NOME_ARCHIVIO = "replay_flusso.sqlite"
 EVENT_DRIVEN = "eventi_event_driven"
 MICRO_BATCH = "eventi_micro_batch"
@@ -48,11 +49,18 @@ CREATE TABLE IF NOT EXISTS esecuzioni_replay (
     fine_log_utc TEXT NOT NULL,
     fattore_replay INTEGER NOT NULL,
     finestra_secondi INTEGER NOT NULL,
-    regola_avvisi TEXT NOT NULL
+    regola_avvisi TEXT NOT NULL,
+    velocita_schermo REAL NOT NULL DEFAULT 1.0 CHECK (velocita_schermo > 0)
 );
 CREATE TABLE IF NOT EXISTS {EVENT_DRIVEN} ({COLONNE});
 CREATE TABLE IF NOT EXISTS {MICRO_BATCH} ({COLONNE});
-COMMIT;
+CREATE VIEW IF NOT EXISTS confronto_avvisi AS
+SELECT a.run_id, a.id_evento, a.tipo, a.storico_utc,
+       a.scrittura_utc AS scrittura_avviso_utc,
+       b.scrittura_utc AS scrittura_lotto_utc,
+       (b.visibilita_replay_ns - a.visibilita_replay_ns) / 1000000000.0 AS anticipo_replay_s
+FROM {EVENT_DRIVEN} a
+LEFT JOIN {MICRO_BATCH} b ON b.run_id = a.run_id AND b.id_evento = a.id_evento;
 """
 
 
@@ -89,7 +97,14 @@ def apri_archivio(percorso):
     db = sqlite3.connect(percorso)
     try:
         db.execute("PRAGMA foreign_keys = ON")
-        db.executescript(SCHEMA_ARCHIVIO)
+        with db:
+            db.executescript(SCHEMA_ARCHIVIO)
+            colonne = {riga[1] for riga in db.execute("PRAGMA table_info(esecuzioni_replay)")}
+            if "velocita_schermo" not in colonne:
+                db.execute("""
+                    ALTER TABLE esecuzioni_replay ADD COLUMN velocita_schermo
+                    REAL NOT NULL DEFAULT 1.0 CHECK (velocita_schermo > 0)
+                """)
     except sqlite3.Error:
         db.close()
         raise
@@ -97,7 +112,7 @@ def apri_archivio(percorso):
 
 
 class Flusso:
-    def __init__(self, percorso, arrivi, avvisi):
+    def __init__(self, percorso, arrivi, avvisi, *, velocita_schermo=1.0):
         self.percorso = percorso
         self.arrivi = deque(arrivi)
         self.avvisi = avvisi
@@ -112,10 +127,10 @@ class Flusso:
                 cursore = self.db.execute("""
                     INSERT INTO esecuzioni_replay (
                         stato, iniziata_utc, inizio_log_utc, fine_log_utc,
-                        fattore_replay, finestra_secondi, regola_avvisi
-                    ) VALUES ('in_corso', ?, ?, ?, ?, ?, ?)
+                        fattore_replay, finestra_secondi, regola_avvisi, velocita_schermo
+                    ) VALUES ('in_corso', ?, ?, ?, ?, ?, ?, ?)
                 """, (ora_utc(), INIZIO.isoformat(), ora_log(DURATA_NS).isoformat(),
-                      FATTORE_REPLAY, FINESTRA_NS // NS, REGOLA_AVVISI))
+                      FATTORE_REPLAY, FINESTRA_NS // NS, REGOLA_AVVISI, velocita_schermo))
                 self.run_id = cursore.lastrowid
         except sqlite3.Error:
             self.db.close()
@@ -164,7 +179,7 @@ class Flusso:
     def leggi(self, tabella):
         with closing(sqlite3.connect(self.percorso.as_uri() + "?mode=ro", uri=True)) as db:
             return db.execute(f"""
-                SELECT storico_utc, tipo, id_evento, visibilita_replay_ns, numero_transazione
+                SELECT storico_utc, tipo, id_evento, visibilita_replay_ns, numero_transazione, scrittura_utc
                 FROM {tabella}
                 WHERE run_id = ?
                 ORDER BY visibilita_replay_ns DESC, rowid DESC
@@ -180,11 +195,13 @@ class Flusso:
             self.db.close()
 
 
-def interfaccia_flusso(database, cartella, genitore=None):
+def interfaccia_flusso(database, cartella, genitore=None, *, velocita_schermo=VELOCITA_SCHERMO_FLUSSO):
     import tkinter as tk
     from tkinter import ttk
 
     percorso = cartella.resolve() / NOME_ARCHIVIO
+    secondi_finestra = FINESTRA_NS // NS
+    durata_a_schermo = f"{secondi_finestra / velocita_schermo:g}".replace(".", ",")
     sfondo, bianco, inchiostro, tenue = "#F3F7F7", "#FFFFFF", "#142D35", "#49636A"
     accento, allarme, bordo = "#146B60", "#A03F22", "#D6E4E2"
     font = "Segoe UI"
@@ -202,11 +219,12 @@ def interfaccia_flusso(database, cartella, genitore=None):
             self.timer = None
             self.in_pausa = False
             self.tempo = 0
+            self.tempo_base = 0
             self.alberi, self.contatori = {}, {}
             self.orario = tk.StringVar(value="15:00:00 UTC")
             self.chiusura = tk.StringVar(value="16:00:00 UTC")
             self.attesa = tk.StringVar(value="0")
-            self.finestra = tk.StringVar(value="Finestra 1/2 · 00 / 60 s")
+            self.finestra = tk.StringVar(value=f"Finestra 1/{NUMERO_FINESTRE} · 00 / {secondi_finestra} s di replay")
             self.ultimo_lotto = tk.StringVar(value="In attesa della prima scadenza.")
             self.percorso = tk.StringVar(value=str(percorso))
             self.esecuzione = tk.StringVar(value="Esecuzione –")
@@ -232,7 +250,7 @@ def interfaccia_flusso(database, cartella, genitore=None):
             titoli = tk.Frame(testata, bg=inchiostro)
             titoli.pack(side="left", fill="x", expand=True)
             self.label(titoli, "Replay ibrido OCEL", 23, bianco, inchiostro, grassetto=True).pack(fill="x")
-            self.label(titoli, "20 febbraio 2024 · Un’ora del log in 60 secondi sullo schermo", 11,
+            self.label(titoli, f"20 febbraio 2024 · Un’ora del log in {durata_a_schermo} s a schermo", 11,
                        "#BFD4D5", inchiostro).pack(fill="x")
             self.avvio = ttk.Button(testata, text="Avvia replay", style="Flusso.TButton", command=self.avvia)
             self.avvio.pack(side="right", padx=(10, 0))
@@ -255,7 +273,7 @@ def interfaccia_flusso(database, cartella, genitore=None):
                          anchor="w").pack(fill="x")
             tk.Label(corpo, textvariable=self.finestra, font=(font, 10, "bold"), fg=tenue, bg=sfondo,
                      anchor="w").pack(fill="x", pady=(8, 2))
-            self.barra = ttk.Progressbar(corpo, maximum=60, style="Flusso.Horizontal.TProgressbar")
+            self.barra = ttk.Progressbar(corpo, maximum=secondi_finestra, style="Flusso.Horizontal.TProgressbar")
             self.barra.pack(fill="x")
 
             tabelle = tk.Frame(corpo, bg=sfondo)
@@ -265,7 +283,7 @@ def interfaccia_flusso(database, cartella, genitore=None):
             for colonna, (tabella, titolo, dettaglio, colore, evidenza) in enumerate((
                 (EVENT_DRIVEN, "Event-driven · Avvisi",
                  "Articolo esaurito o apertura di un’eccezione di consegna", allarme, "#FCEDE7"),
-                (MICRO_BATCH, "Micro-batch · Registro", "Tutti gli eventi a fine finestra", accento, "#E6F3EF"),
+                (MICRO_BATCH, "Micro-batch · Registro", "Righe del log scritte a fine finestra", accento, "#E6F3EF"),
             )):
                 scheda = tk.Frame(tabelle, bg=bianco, highlightbackground=bordo, highlightthickness=1, padx=12, pady=9)
                 scheda.grid(row=0, column=colonna, sticky="nsew", padx=(0, 7) if colonna == 0 else (7, 0))
@@ -298,7 +316,7 @@ def interfaccia_flusso(database, cartella, genitore=None):
         def avvia(self):
             try:
                 arrivi, avvisi = tratto_log(database)
-                self.flusso = Flusso(percorso, arrivi, avvisi)
+                self.flusso = Flusso(percorso, arrivi, avvisi, velocita_schermo=velocita_schermo)
                 self.esecuzione.set(f"Esecuzione #{self.flusso.run_id}")
                 self.ultimo_lotto.set("In attesa della prima scadenza.")
                 for tabella in self.alberi:
@@ -306,7 +324,7 @@ def interfaccia_flusso(database, cartella, genitore=None):
                 self.avvio.configure(state="disabled")
                 self.pausa.configure(text="Pausa", state="normal")
                 self.in_pausa = False
-                self.tempo = 0
+                self.tempo_base = 0
                 self.orologio_base = time.monotonic_ns()
                 self.tic()
             except (OSError, sqlite3.Error, ValueError, KeyError) as errore:
@@ -317,8 +335,8 @@ def interfaccia_flusso(database, cartella, genitore=None):
             righe = self.flusso.leggi(tabella)
             albero.delete(*albero.get_children())
             if righe:
-                ultima = righe[0][-1]
-                for storico, tipo, evento, visibilita, numero in righe:
+                *_, ultima, scrittura = righe[0]
+                for storico, tipo, evento, visibilita, numero, _ in righe:
                     ora_storica = datetime.fromisoformat(storico)
                     ora_visibile = ora_storica if tabella == EVENT_DRIVEN else ora_log(visibilita)
                     tag = ("ultima_scrittura",) if numero == ultima else ()
@@ -329,13 +347,17 @@ def interfaccia_flusso(database, cartella, genitore=None):
                 else:
                     eventi = "evento scritto" if len(righe) == 1 else "eventi scritti"
                 transazioni = "transazione" if ultima == 1 else "transazioni"
-                self.contatori[tabella].configure(text=f"{len(righe)} {eventi} · {ultima} {transazioni}")
+                ora_scrittura = datetime.fromisoformat(scrittura)
+                self.contatori[tabella].configure(
+                    text=f"{len(righe)} {eventi} · {ultima} {transazioni} · scrittura {ora_scrittura:%H:%M:%S} UTC"
+                )
             else:
                 self.contatori[tabella].configure(text=CONTATORI_VUOTI[tabella])
 
         def tic(self):
             self.timer = None
-            self.tempo = min(DURATA_NS, time.monotonic_ns() - self.orologio_base)
+            trascorsi_ns = (time.monotonic_ns() - self.orologio_base) * velocita_schermo
+            self.tempo = int(min(DURATA_NS, self.tempo_base + trascorsi_ns))
             try:
                 for tabella in self.flusso.avanza(self.tempo):
                     self.aggiorna(tabella)
@@ -356,7 +378,7 @@ def interfaccia_flusso(database, cartella, genitore=None):
             trascorsi_ns = min(FINESTRA_NS, self.tempo - (indice - 1) * FINESTRA_NS)
             secondi = trascorsi_ns / NS
             self.barra.configure(value=secondi)
-            self.finestra.set(f"Finestra {indice}/{NUMERO_FINESTRE} · {int(secondi):02d} / 60 s")
+            self.finestra.set(f"Finestra {indice}/{NUMERO_FINESTRE} · {int(secondi):02d} / {secondi_finestra} s di replay")
             self.chiusura.set(ora_log(confine).strftime("%H:%M:%S UTC") if confine <= DURATA_NS else "Completato")
             if self.flusso.ultimo_lotto is not None:
                 t, quanti = self.flusso.ultimo_lotto
@@ -367,7 +389,8 @@ def interfaccia_flusso(database, cartella, genitore=None):
             if self.in_pausa:
                 self.in_pausa = False
                 self.pausa.configure(text="Pausa")
-                self.orologio_base = time.monotonic_ns() - self.tempo
+                self.tempo_base = self.tempo
+                self.orologio_base = time.monotonic_ns()
                 self.tic()
             elif self.timer is not None:
                 self.root.after_cancel(self.timer)
