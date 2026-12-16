@@ -2,3 +2,5 @@
 __pycache__/
 /data/order-management.sqlite
 /output_demo_sqlite/
+/risultati-replay/*.csv
+/Benchmark_architettura_ibrida_OCEL.json

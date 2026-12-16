@@ -1,5 +1,9 @@
 # Replay di eventi logistici con OCEL 2.0
 
+Prototipo per la tesi LM-31 sulla logistica distributiva. Confronta la latenza
+di pubblicazione e le scritture necessarie per aggiornare lo stato degli ordini
+multi-collo e gestire le eccezioni di consegna.
+
 ## Obiettivo
 
 Voglio misurare quanto tempo passa da un evento di consegna a quando diventa
@@ -11,17 +15,56 @@ L'esperimento usa il file `order-management.sqlite` del dataset simulato
 Order Management OCEL 2.0, versione v3, di Benedikt Knopp e Wil M. P. van der Aalst.
 [Dataset su Zenodo](https://doi.org/10.5281/zenodo.18373906)
 
+## Avvio rapido su Windows
+
+La configurazione di riferimento usa Python 3.14, disponibile come `python`
+nel terminale. Gli script usano la libreria standard di Python e la finestra
+grafica usa Tkinter.
+
+1. Dalla radice della repository, crea l'ambiente e la cartella dei dati.
+
+   ```powershell
+   python -m venv .venv
+   New-Item -ItemType Directory -Force data
+   ```
+
+2. Salva il file SQLite della versione 3 del dataset in `data/order-management.sqlite`.
+   Il prototipo legge il file in sola lettura.
+3. Avvia la demo e premi **Avvia replay**. In circa 1 minuto e 36 secondi, vedrai
+   gli avvisi comparire durante le finestre e gli eventi del registro essere
+   scritti in due lotti. I risultati si aprono con un client SQLite dal file
+   `output_demo_sqlite/replay_flusso.sqlite`.
+
+   ```powershell
+   .\Avvia_demo_SQL.cmd --flusso
+   ```
+
+Per vedere anche lo stato calcolato di un ordine su due colli, esegui il caso
+`o-990018` dal terminale. Mostra il passaggio da quattro articoli su cinque
+consegnati all'apertura dell'eccezione e al completamento dell'ordine.
+
+```powershell
+.\.venv\Scripts\python.exe .\demo_replay_ocel.py --senza-attese
+```
+
 ## Esperimento
 
 Il replay riproduce la stessa sequenza di eventi in modalità event-driven e
 micro-batch. Verifica gli stati finali con un calcolo storico indipendente sullo
 stesso file SQLite e controlla i passaggi dell'ordine `o-990018`.
 
+Sul log completo di 21.008 eventi, il ricalcolo SQL conferma 2.000 stati
+finali e 1.570 movimenti del registro delle eccezioni.
+
+| Risultato | File |
+| --- | --- |
+| Confronto della persistenza event-driven, micro-batch e ibrida | [Benchmark_architettura_ibrida_OCEL_riprodotto.json](Benchmark_architettura_ibrida_OCEL_riprodotto.json) |
+| Verifiche di ripartenza, riordino e reinvio degli eventi | [Collaudo_pipeline_ibrida_OCEL.json](Collaudo_pipeline_ibrida_OCEL.json) |
+| Latenze osservate da un lettore SQLite sul caso `o-990018` | [Misure_latenza_reale_OCEL.json](Misure_latenza_reale_OCEL.json) |
+
 ## Esecuzione del replay
 
-I comandi partono dalla radice del progetto. Entrambi gli script usano la libreria
-standard di Python. Il file sorgente `data/order-management.sqlite` si apre in
-sola lettura.
+I comandi partono dalla radice del progetto.
 
 ```powershell
 .\.venv\Scripts\python.exe .\replay_ocel.py --clock virtuale --fattore 60 --finestra-secondi 60 --output .\prova-replay-60s
