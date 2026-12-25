@@ -1,8 +1,9 @@
 # Piattaforma dati per la logistica distributiva
 
 Prototipo per la tesi LM-31 in Ingegneria Gestionale di Jacopo Ardu. Il replay
-di un event log OCEL 2.0 permette di confrontare quando diventano visibili
-le eccezioni di consegna e gli aggiornamenti degli ordini multi-collo.
+mostra quando diventano visibili le eccezioni di consegna e gli aggiornamenti
+degli ordini multi-collo. Il consuntivo ricostruisce gli stati degli ordini
+a partire dallo storico e li rende disponibili per i report.
 
 ## Dataset
 
@@ -54,9 +55,26 @@ lotto pubblica altri 7 eventi.
 | `--confronta-latenza` | Confronto tra il profilo base e una coda FIFO a servizio simulato |
 | `--fuori-ordine` | Elaborazione e pubblicazione quando il tentativo fallito arriva in ritardo |
 
-In DBeaver apri `output_demo_sqlite/replay_distribuito.sqlite`. Ogni prova
-si aggiunge allo stesso file con un nuovo `run_id`.
-[Guida al replay distribuito, misure e query DBeaver](docs/replay-distribuito.md)
+In DBeaver apri `output_demo_sqlite/replay_distribuito.sqlite`. Lo stesso
+archivio accoglie il replay con un `run_id` per prova e il consuntivo con un
+`id_consuntivo` per calcolo.
+[Guida al replay distribuito e query DBeaver](docs/replay-distribuito.md)
+
+## Consuntivo ordini
+
+Il consuntivo calcola una riga per ordine. La riga riporta quanti articoli
+sono stati consegnati, quanti colli ha l'ordine e quante eccezioni sono
+aperte. Per gli ordini completati riporta anche il tempo dall'inserimento
+alla consegna completa.
+
+```powershell
+.\.venv\Scripts\python.exe .\consuntivo_ocel.py
+```
+
+Il comando usa l'intero log. Aggiungi `--fino-a 2024-02-20T16:00:00Z` per
+ricostruire lo stato prima delle 16:00 UTC e confrontarlo con il micro-batch.
+Puoi avviare il consuntivo a replay fermo.
+[Guida al consuntivo e query DBeaver](docs/consuntivo.md)
 
 ## Collaudi e risultati
 
@@ -71,13 +89,3 @@ distribuito verifica 1.807 stati finali sui dati acquisiti fino alle 17:00 UTC.
 I file generati durante le nuove prove si salvano in locale in
 `output_demo_sqlite/`, mentre `risultati-replay/` contiene i riferimenti
 usati nella documentazione.
-
-## Prossimo incremento
-
-Il ricalcolo SQL che oggi verifica il replay diventerà un job periodico di
-consuntivo, con una riga per ordine e il tempo dall'inserimento alla consegna
-completa. Il job sarà avviato da Python con `sqlite3`. La query SQL sarà
-versionata e le righe saranno pubblicate in una tabella consultabile in
-DBeaver. Il collaudo confronterà i risultati sul log completo e lo stato
-di `o-991728` al medesimo taglio storico delle 16:00 UTC. Prefect è il
-candidato per la schedulazione dopo il collaudo del job.

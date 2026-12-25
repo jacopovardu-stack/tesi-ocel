@@ -396,8 +396,8 @@ def apri_archivio(percorso):
 
 def configura_archivio(db, percorso):
     tabelle = {riga[0] for riga in db.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
-    if tabelle and "esecuzioni_distribuite" not in tabelle:
-        raise ValueError(f"L'archivio contiene tabelle estranee al replay distribuito: {percorso}")
+    if tabelle and tabelle.isdisjoint({"esecuzioni_distribuite", "esecuzioni_consuntivo"}):
+        raise ValueError(f"L'archivio contiene tabelle estranee al progetto OCEL: {percorso}")
     with db:
         db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
         presenti = {riga[1] for riga in db.execute("PRAGMA table_info(misure_latenza)")}
