@@ -18,62 +18,15 @@ from itertools import groupby
 from pathlib import Path
 from statistics import median
 
+from riferimento_ocel import RIFERIMENTO_SQL
+
+
 NS = 1_000_000_000
 APERTURA = "place order"
 CREAZIONE = "create package"
 FALLIMENTO = "failed delivery"
 CONSEGNA = "package delivered"
 PRIORITA = {APERTURA: 0, CREAZIONE: 1, FALLIMENTO: 3, CONSEGNA: 4}
-
-# Riferimento a consuntivo. Usa le relazioni statiche OCEL: il replay ricava
-# invece gli articoli e le associazioni dai singoli eventi man mano che arrivano.
-RIFERIMENTO_SQL = """
-WITH consegne AS (
-    SELECT r.ocel_object_id AS collo, MIN(e.ocel_time) AS prima_consegna
-    FROM event_packagedelivered e
-    JOIN event_object r ON r.ocel_event_id = e.ocel_id
-    WHERE r.ocel_qualifier = 'shipped package'
-    GROUP BY r.ocel_object_id
-),
-fallimenti AS (
-    SELECT r.ocel_object_id AS collo, COUNT(*) AS tentativi,
-           MAX(e.ocel_time) AS ultimo_fallimento
-    FROM event_faileddelivery e
-    JOIN event_object r ON r.ocel_event_id = e.ocel_id
-    WHERE r.ocel_qualifier = 'shipped package'
-    GROUP BY r.ocel_object_id
-),
-articoli AS (
-    SELECT a.ocel_source_id AS ordine, a.ocel_target_id AS articolo,
-           c.ocel_source_id AS collo, d.prima_consegna
-    FROM object_object a
-    LEFT JOIN object_object c
-        ON c.ocel_target_id = a.ocel_target_id AND c.ocel_qualifier = 'contains'
-    LEFT JOIN consegne d ON d.collo = c.ocel_source_id
-    WHERE a.ocel_qualifier = 'comprises'
-),
-colli_per_ordine AS (
-    SELECT DISTINCT ordine, collo FROM articoli WHERE collo IS NOT NULL
-),
-eccezioni_per_ordine AS (
-    SELECT c.ordine, SUM(f.tentativi) AS tentativi,
-           SUM(CASE WHEN d.prima_consegna IS NULL OR f.ultimo_fallimento > d.prima_consegna
-                    THEN 1 ELSE 0 END) AS eccezioni
-    FROM colli_per_ordine c
-    JOIN fallimenti f ON f.collo = c.collo
-    LEFT JOIN consegne d ON d.collo = c.collo
-    GROUP BY c.ordine
-)
-SELECT a.ordine, COUNT(*) AS previsti, COUNT(a.prima_consegna) AS consegnati,
-       COUNT(DISTINCT a.collo) AS colli, MIN(a.prima_consegna),
-       CASE WHEN COUNT(*) = COUNT(a.prima_consegna) THEN MAX(a.prima_consegna) END,
-       COALESCE(f.tentativi, 0), COALESCE(f.eccezioni, 0)
-FROM articoli a
-LEFT JOIN eccezioni_per_ordine f ON f.ordine = a.ordine
-GROUP BY a.ordine, f.tentativi, f.eccezioni
-ORDER BY a.ordine
-"""
-
 
 def utc(istante):
     if istante is None:
@@ -86,6 +39,30 @@ def utc(istante):
 
 def iso(data):
     return data.isoformat() if data is not None else ""
+
+
+def valori_stato(valori):
+    previsti, consegnati, colli, prima, completa, tentativi, eccezioni = valori
+    return previsti, consegnati, colli, iso(prima), iso(completa), tentativi, eccezioni
+
+
+def movimenti_eccezioni(cambi, eccezioni_attive):
+    for cambio in cambi:
+        evento = cambio.evento
+        chiave = (cambio.ordine, evento.oggetto)
+        if "eccezione_aperta" in cambio.indicatori:
+            eccezioni_attive.add(chiave)
+            yield (evento.id, *chiave, "apertura", cambio.emissione_ns)
+        elif evento.tipo == CONSEGNA and chiave in eccezioni_attive:
+            eccezioni_attive.remove(chiave)
+            yield (evento.id, *chiave, "chiusura", cambio.emissione_ns)
+
+
+def normalizza_stati(righe):
+    return {
+        ordine: (attesi, consegnati, colli, iso(utc(prima)), iso(utc(completa)), tentativi, eccezioni)
+        for ordine, attesi, consegnati, colli, prima, completa, tentativi, eccezioni in righe
+    }
 
 
 @dataclass(frozen=True)
@@ -416,8 +393,8 @@ def numero_positivo(valore):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", type=Path, default=Path("data/order-management.sqlite"))
-    parser.add_argument("--output", type=Path, default=Path("risultati-replay"),
-                        help="Directory nuova in cui salvare CSV e riepilogo.")
+    parser.add_argument("--output", type=Path, default=Path("output_demo_sqlite/replay"),
+                        help="Directory nuova per CSV e riepilogo. Default output_demo_sqlite/replay.")
     parser.add_argument("--fattore", type=numero_positivo, default=60.0,
                         help="Accelerazione rispetto al tempo storico. Default 60.")
     parser.add_argument("--finestra-secondi", type=numero_positivo, default=60.0,

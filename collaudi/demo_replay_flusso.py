@@ -4,16 +4,13 @@ import sqlite3
 import time
 from collections import deque
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
-from demo_replay_ocel import FATTORE_REPLAY
+from replay_distribuito import DURATA_NS, FATTORE_REPLAY, FINESTRA_NS, INIZIO, ora_log
 from replay_ocel import CONSEGNA, FALLIMENTO, NS, Motore, carica
 
 
-INIZIO = datetime(2024, 2, 20, 15, tzinfo=timezone.utc)
-NUMERO_FINESTRE = 2
-FINESTRA_NS = 60 * NS
-DURATA_NS = NUMERO_FINESTRE * FINESTRA_NS
+NUMERO_FINESTRE = DURATA_NS // FINESTRA_NS
 VELOCITA_SCHERMO_FLUSSO = 1.25
 NOME_ARCHIVIO = "replay_flusso.sqlite"
 EVENT_DRIVEN = "eventi_event_driven"
@@ -82,10 +79,6 @@ def tratto_log(database):
             if evento.tipo == ESAURIMENTO or any("eccezione_aperta" in cambio.indicatori for cambio in cambi):
                 avvisi.add(evento.id)
     return arrivi, avvisi
-
-
-def ora_log(istante_ns):
-    return INIZIO + timedelta(microseconds=istante_ns * FATTORE_REPLAY // 1_000)
 
 
 def ora_utc():

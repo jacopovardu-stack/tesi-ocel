@@ -9,18 +9,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from demo_replay_flusso import VELOCITA_SCHERMO_FLUSSO, interfaccia_flusso
-from demo_replay_ocel import (
-    CONSEGNA_FINALE, FALLIMENTO, FATTORE_REPLAY, FINESTRA_NS, ORDINE,
-    PRIMA_CONSEGNA, VELOCITA_SCHERMO,
-)
+from collaudi.demo_replay_flusso import VELOCITA_SCHERMO_FLUSSO, interfaccia_flusso
+from replay_distribuito import FATTORE_REPLAY, FINESTRA_NS
 from replay_ocel import NS, avvia_event_driven, avvia_micro_batch, carica, numero_positivo, pianifica, verifica
 
 
-RADICE = Path(__file__).resolve().parent
+RADICE = Path(__file__).resolve().parents[1]
+ORDINE = "o-990018"
+VELOCITA_SCHERMO = 4
 TABELLE = {"event-driven": "stato_event_driven", "micro-batch": "stato_micro_batch"}
 CASI = {
-    ORDINE: (PRIMA_CONSEGNA, FALLIMENTO, CONSEGNA_FINALE),
+    ORDINE: ("deliver_p-660012", "fail_p-660026_5", "deliver_p-660026"),
     "o-991728": ("deliver_p-660983", "fail_p-660995_273", "deliver_p-660995"),
 }
 DESCRIZIONI = ("Primo collo consegnato", "Tentativo di consegna fallito", "Secondo collo consegnato")

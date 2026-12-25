@@ -12,7 +12,7 @@ from statistics import median
 from tempfile import TemporaryDirectory
 from threading import Event
 
-from pipeline_ocel import Pipeline, configura, modo_journal, riconcilia, sola_lettura
+from collaudi.pipeline_ocel import Pipeline, configura, modo_journal, riconcilia, sola_lettura
 from replay_ocel import Clock, NS, carica, pianifica
 
 

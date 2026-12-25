@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import pipeline_ocel as pipeline
+from collaudi import pipeline_ocel as pipeline
 from replay_ocel import NS, carica
 
 
@@ -69,7 +69,7 @@ def processo_figlio(database, operativo, posizione, fase):
 
 
 def avvia_figlio(database, operativo, posizione, fase):
-    return [sys.executable, str(Path(__file__).resolve()), "figlio", str(database), str(operativo),
+    return [sys.executable, "-m", "collaudi.collaudo_pipeline_ocel", "figlio", str(database), str(operativo),
             str(posizione), fase]
 
 

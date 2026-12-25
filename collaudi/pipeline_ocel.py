@@ -9,8 +9,12 @@ import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from benchmark_ocel import REGISTRO_SQL, SCHEMA, SCRIVI_STATO_SQL, movimenti_eccezioni, p95_ns, valori_stato
-from replay_ocel import NS, Evento, Motore, RIFERIMENTO_SQL, carica, iso, numero_positivo, pianifica, utc
+from collaudi.benchmark_ocel import SCHEMA, SCRIVI_STATO_SQL, p95_ns
+from replay_ocel import (
+    NS, Evento, Motore, carica, iso, movimenti_eccezioni, normalizza_stati,
+    numero_positivo, pianifica, utc, valori_stato,
+)
+from riferimento_ocel import REGISTRO_SQL, RIFERIMENTO_SQL, SCHEMA_RIFERIMENTO
 
 
 SCHEMA_PIPELINE = """
@@ -38,31 +42,6 @@ CREATE TABLE completamenti (
     posizione INTEGER NOT NULL,
     visibilita_ns INTEGER
 );
-"""
-
-# Le query di riferimento operano sul prefisso acquisito senza leggere le
-# transizioni del motore. I legami diventano disponibili agli eventi che li creano.
-SCHEMA_RIFERIMENTO = """
-CREATE TABLE archivio (
-    posizione INTEGER PRIMARY KEY, evento TEXT, tipo TEXT, storico TEXT,
-    oggetto TEXT, articoli TEXT
-);
-CREATE TABLE taglio (posizione INTEGER NOT NULL);
-INSERT INTO taglio VALUES (0);
-CREATE VIEW visibili AS
-    SELECT * FROM archivio WHERE posizione <= (SELECT posizione FROM taglio);
-CREATE VIEW object_object AS
-    SELECT DISTINCT v.oggetto AS ocel_source_id, a.value AS ocel_target_id,
-           CASE v.tipo WHEN 'place order' THEN 'comprises' ELSE 'contains' END AS ocel_qualifier
-    FROM visibili v, json_each(v.articoli) a
-    WHERE v.tipo IN ('place order', 'create package');
-CREATE VIEW event_object AS
-    SELECT evento AS ocel_event_id, oggetto AS ocel_object_id, 'shipped package' AS ocel_qualifier
-    FROM visibili WHERE tipo IN ('failed delivery', 'package delivered');
-CREATE VIEW event_packagedelivered AS
-    SELECT evento AS ocel_id, storico AS ocel_time FROM visibili WHERE tipo = 'package delivered';
-CREATE VIEW event_faileddelivery AS
-    SELECT evento AS ocel_id, storico AS ocel_time FROM visibili WHERE tipo = 'failed delivery';
 """
 
 STATO_SQL = "SELECT ordine, previsti, consegnati, colli, prima, completa, tentativi, eccezioni FROM stato_ordine"
@@ -210,13 +189,6 @@ def leggi_taglio(operativo):
         in_attesa, = db.execute("SELECT COUNT(*) FROM stato_in_attesa").fetchone()
         ingressi, = db.execute("SELECT COUNT(*) FROM ingresso").fetchone()
     return elaborata, pubblicata, archivio, registro, stati, in_attesa, ingressi
-
-
-def normalizza_stati(righe):
-    return {
-        ordine: (attesi, consegnati, colli, iso(utc(prima)), iso(utc(completa)), tentativi, eccezioni)
-        for ordine, attesi, consegnati, colli, prima, completa, tentativi, eccezioni in righe
-    }
 
 
 def riconcilia(operativo):

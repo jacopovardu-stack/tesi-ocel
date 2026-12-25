@@ -1,0 +1,204 @@
+# Replay con broker e processi separati
+
+Segui la [configurazione iniziale](../README.md#avvio-rapido-su-windows).
+Esegui il comando dal terminale di VS Code aperto nella cartella della repository.
+
+```powershell
+.\.venv\Scripts\python.exe .\replay_distribuito.py
+```
+
+Il terminale mostra l'indirizzo del broker e i PID dei quattro processi.
+Il produttore legge il dataset OCEL in sola lettura e precarica sul broker
+gli eventi precedenti alle 15:00 UTC del 20 febbraio 2024. I due consumer
+ricostruiscono ciascuno il proprio stato dal prefisso, poi inizia il replay
+delle due finestre storiche 15:00–16:00 e 16:00–17:00 UTC.
+
+| Processo | Comportamento |
+| --- | --- |
+| Produttore | Emette gli eventi nell'ordine del log e comunica la chiusura di ogni finestra dopo l'ultimo evento della finestra. |
+| Broker | Tiene il registro in memoria e lo serve via HTTP su `127.0.0.1` con posizioni di lettura indipendenti. |
+| Event-driven | Legge all'arrivo, ricostruisce i legami ordine-collo e registra le aperture e le chiusure delle eccezioni di consegna. |
+| Micro-batch | Legge il lotto a chiusura, registra tutti gli eventi della finestra e pubblica uno stato per ordine aggiornato nella stessa transazione. |
+
+Un'ora storica vale 60 secondi del replay e, con `--velocita 2` (predefinito),
+30 secondi di attesa sul PC. Usa `--velocita 1` per vedere una finestra in un
+minuto. L'ora storica, l'emissione in nanosecondi sul clock del replay e l'ora
+effettiva della scrittura sono dati distinti. La prova gira su un solo host.
+
+Per l'ordine `o-991728` il terminale mostra **1/2 articoli consegnati** al
+precaricamento. Alle **15:48:17 UTC** l'event-driven apre un'eccezione per il
+collo `p-660995`. Alle **15:58:52 UTC** la consegna chiude l'eccezione.
+Alle **16:00 UTC** il primo micro-batch registra 13 eventi e pubblica
+lo stato **2/2 articoli consegnati**. Il lotto delle **17:00 UTC** contiene
+altri 7 eventi. Il controllo finale confronta gli eventi dei lotti con la
+sorgente e verifica in SQL le eccezioni del tratto e gli stati a ogni chiusura.
+
+## Risultati delle esecuzioni di riferimento
+
+Il confronto riguarda `o-991728` su un singolo PC Windows, con fattore 60×
+e velocità di visualizzazione 2. Le esecuzioni 6 e 7 sono la prova base e
+il profilo FIFO con seme 42. L'esecuzione 8 introduce l'arrivo fuori ordine.
+
+| Misura sul clock reale | Base · run 6 | Coda FIFO · run 7 | Fuori ordine · run 8 |
+| --- | ---: | ---: | ---: |
+| Invio → commit dell'apertura | 15 ms | 1.013 ms | 7.865 ms |
+| Invio → commit della chiusura | 21 ms | 738 ms | 2.590 ms |
+| Ritardo del primo lotto rispetto alla scadenza | 10 ms | 998 ms | 2.054 ms |
+
+La prova fuori ordine ha lasciato la consegna in attesa di elaborazione per
+2.585 ms dopo la ricezione. Al ritorno dell'evento mancante, il micro-batch
+ha pubblicato lo stato dell'ordine a 2/2 articoli consegnati e zero eccezioni
+aperte. In ciascuna prova sono stati riconciliati 20 eventi del tratto,
+1.807 stati e 8 movimenti delle eccezioni.
+
+## Consultazione in DBeaver
+
+In DBeaver apri una connessione SQLite a
+`output_demo_sqlite/replay_distribuito.sqlite`. Il percorso resta lo stesso a
+ogni avvio e il `run_id` identifica la prova. Premi **F5** nella scheda
+**Dati** per rileggere le righe confermate durante il replay. La chiusura
+`0` identifica lo stato iniziale ricostruito dal prefisso.
+
+```sql
+SELECT storico_utc, evento, collo, movimento, invio_utc, scrittura_utc
+FROM registro_eccezioni
+WHERE run_id = (SELECT MAX(run_id) FROM esecuzioni_distribuite)
+  AND ordine = 'o-991728'
+ORDER BY posizione;
+
+SELECT chiusura_ns / 1000000000 AS chiusura_replay_s, consegnati, previsti, eccezioni
+FROM stato_micro_batch
+WHERE run_id = (SELECT MAX(run_id) FROM esecuzioni_distribuite)
+  AND ordine = 'o-991728'
+ORDER BY chiusura_ns;
+
+SELECT chiusura_ns / 1000000000 AS chiusura_replay_s, eventi, ordini_aggiornati
+FROM finestre_micro_batch
+WHERE run_id = (SELECT MAX(run_id) FROM esecuzioni_distribuite)
+  AND chiusura_ns > 0
+ORDER BY chiusura_ns;
+```
+
+## Esperimento sulla latenza del broker
+
+Esegui le due prove sullo stesso tratto con un solo comando.
+
+```powershell
+.\.venv\Scripts\python.exe .\replay_distribuito.py --confronta-latenza
+```
+
+Il comando impiega circa due minuti alla velocità predefinita. La prima
+esecuzione usa un tempo di servizio simulato pari a zero. Nella seconda il
+broker simula una coda FIFO con un tempo di servizio estratto uniformemente
+tra 350 e 850 ms reali per evento. Il seme predefinito è 42. A parità di seme
+e sequenza di emissione si ottengono gli stessi tempi di servizio assegnati.
+I tempi osservati dipendono anche dal sistema operativo e dalla frequenza con
+cui il produttore invia gli eventi.
+
+Il produttore riceve la conferma di accodamento e prosegue sul clock del
+replay. Gli eventi diventano leggibili in ordine di ingresso. I marcatori di
+fine finestra seguono gli eventi che chiudono e hanno tempo di servizio zero.
+Quando uno di questi eventi è ancora in coda, il micro-batch aspetta che
+l'intero lotto sia leggibile. Le 16:00 UTC identificano il taglio storico,
+mentre la pubblicazione può avvenire dopo la scadenza pianificata.
+
+I tempi di servizio sono scelti per rendere osservabile la coda in questa
+prova su un solo host. Il risultato confronta due configurazioni dello stesso
+prototipo alla stessa velocità. Il ricalcolo SQL verifica gli stati e gli
+eventi pubblicati in entrambe.
+
+Le esecuzioni si aggiungono allo stesso archivio SQLite. `profili_broker`
+collega l'esecuzione con coda al riferimento e conserva seme e intervallo di
+servizio. `misure_latenza` registra i campioni sul clock monotono del PC.
+`latenze_replay` li espone in millisecondi.
+
+| Misura | Intervallo osservato |
+| --- | --- |
+| Coda broker | Dall'ingresso all'inizio del servizio simulato. |
+| Servizio broker | Tempo assegnato dal simulatore prima che l'evento sia leggibile. |
+| Ricezione a pubblicazione | Dalla risposta HTTP decodificata dal consumer al ritorno del commit SQLite. |
+| Invio a pubblicazione | Dall'invio al broker al ritorno del commit SQLite. |
+| Ritardo del lotto | Dalla scadenza pianificata al ritorno del commit del micro-batch. Corrisponde a `pianificato_a_pubblicazione_ms` per le righe con `evento IS NULL`. |
+
+Il tempo di pubblicazione event-driven si valorizza quando viene confermato
+un movimento dell'eccezione. Il riepilogo nel terminale mostra il ritardo
+dell'avviso e il suo anticipo sulla pubblicazione del lotto che contiene
+lo stesso evento. Puoi rileggere il confronto per `o-991728` in DBeaver.
+
+```sql
+WITH ultima AS (
+    SELECT p.run_id, p.riferimento_run_id
+    FROM profili_broker p
+    JOIN esecuzioni_distribuite e ON e.run_id = p.run_id
+    WHERE p.riferimento_run_id IS NOT NULL AND e.stato = 'completata'
+    ORDER BY p.run_id DESC LIMIT 1
+), prove AS (
+    SELECT riferimento_run_id AS run_id, 'Base' AS scenario FROM ultima
+    UNION ALL
+    SELECT run_id, 'Coda FIFO' FROM ultima
+)
+SELECT p.run_id, p.scenario, r.movimento,
+       ROUND(a.coda_broker_ms, 1) AS coda_ms,
+       ROUND(a.servizio_broker_ms, 1) AS servizio_ms,
+       ROUND(a.invio_a_pubblicazione_ms, 1) AS avviso_ms,
+       ROUND(l.invio_a_pubblicazione_ms - a.invio_a_pubblicazione_ms, 1) AS anticipo_sul_lotto_ms
+FROM prove p
+JOIN registro_eccezioni r ON r.run_id = p.run_id
+JOIN latenze_replay a ON a.run_id = r.run_id AND a.posizione = r.posizione AND a.percorso = 'event-driven'
+JOIN latenze_replay l ON l.run_id = r.run_id AND l.posizione = r.posizione AND l.percorso = 'micro-batch'
+WHERE r.ordine = 'o-991728'
+ORDER BY p.run_id, r.posizione;
+```
+
+## Esperimento sugli arrivi fuori ordine
+
+Avvia la prova da VS Code. Alla velocità predefinita dura circa un minuto.
+
+```powershell
+.\.venv\Scripts\python.exe .\replay_distribuito.py --fuori-ordine
+```
+
+Il produttore emette il tentativo fallito `fail_p-660995_273` del collo
+`p-660995` alle 15:48:17 UTC del log e la consegna `deliver_p-660995`
+alle 15:58:52 UTC. Il broker trattiene il primo messaggio fino a due
+secondi reali dopo aver reso disponibile il marcatore delle 16:00 UTC.
+Il consumer event-driven riceve quindi la consegna prima del tentativo
+fallito, pur avendo il produttore emesso i due eventi in ordine storico.
+
+L'event-driven conserva in memoria i messaggi ricevuti oltre il vuoto di
+sequenza. Quando arriva l'evento mancante, elabora in ordine di sorgente
+il tentativo fallito e poi la consegna. Per `o-991728` si vedono l'apertura
+e la chiusura dell'eccezione in questa sequenza.
+
+Il micro-batch può leggere il lotto quando è disponibile l'intero prefisso
+fino al marcatore. Durante l'attesa, in SQLite si vede l'ultimo stato
+pubblicato, pari a 1/2 articoli consegnati. Dopo l'arrivo del tentativo
+fallito il lotto delle 16:00 pubblica 13 eventi e aggiorna l'ordine a
+2/2 con zero eccezioni aperte. La prova verifica esattamente questo
+riordino e riconcilia gli stati con SQL a ogni chiusura.
+
+`posizione` indica la sequenza assegnata all'ingresso del broker, che
+in questa prova coincide con l'ordine di emissione del produttore.
+`posizione_arrivo` indica l'ordine in cui il broker rende leggibili
+i messaggi. Entrambe le sequenze includono i marcatori. La vista
+`latenze_replay` distingue il ritardo artificiale del trasporto
+dall'attesa fra ricezione e inizio elaborazione event-driven.
+
+```sql
+WITH ultima AS (
+    SELECT p.run_id, p.evento_trattenuto, p.confine_ns
+    FROM profili_riordino p
+    JOIN esecuzioni_distribuite e ON e.run_id = p.run_id
+    WHERE e.stato = 'completata'
+    ORDER BY p.run_id DESC LIMIT 1
+)
+SELECT l.posizione, l.posizione_arrivo,
+       COALESCE(l.evento, 'Marcatore di fine finestra') AS messaggio,
+       ROUND(l.ritardo_trasporto_ms, 1) AS ritardo_trasporto_ms,
+       ROUND(l.attesa_elaborazione_ms, 1) AS attesa_elaborazione_ms
+FROM ultima u
+JOIN latenze_replay l ON l.run_id = u.run_id
+WHERE (l.percorso = 'event-driven' AND l.evento IN (u.evento_trattenuto, 'deliver_p-660995'))
+   OR (l.percorso = 'micro-batch' AND l.evento IS NULL AND l.chiusura_ns = u.confine_ns)
+ORDER BY l.posizione_arrivo;
+```

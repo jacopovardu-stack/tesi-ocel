@@ -13,36 +13,10 @@ from statistics import median
 from tempfile import TemporaryDirectory
 
 from replay_ocel import (
-    CONSEGNA, NS, avvia_event_driven, carica, iso, numero_positivo, pianifica,
+    NS, avvia_event_driven, carica, movimenti_eccezioni, numero_positivo, pianifica, valori_stato,
 )
+from riferimento_ocel import REGISTRO_SQL
 
-
-# Le relazioni statiche OCEL collegano colli e ordini. La sequenza SQL apre
-# un'eccezione al primo fallimento della serie e la chiude alla consegna.
-REGISTRO_SQL = """
-WITH esiti AS (
-    SELECT ocel_id AS evento, ocel_time AS storico, 'apertura' AS movimento
-    FROM event_faileddelivery
-    UNION ALL
-    SELECT ocel_id, ocel_time, 'chiusura' FROM event_packagedelivered
-), sequenza AS (
-    SELECT e.*, r.ocel_object_id AS collo,
-           LAG(e.movimento) OVER (
-               PARTITION BY r.ocel_object_id
-               ORDER BY julianday(e.storico), e.movimento, e.evento
-           ) AS precedente
-    FROM esiti e JOIN event_object r ON r.ocel_event_id = e.evento
-    WHERE r.ocel_qualifier = 'shipped package'
-), colli_ordini AS (
-    SELECT DISTINCT c.ocel_source_id AS collo, a.ocel_source_id AS ordine
-    FROM object_object c JOIN object_object a ON a.ocel_target_id = c.ocel_target_id
-    WHERE c.ocel_qualifier = 'contains' AND a.ocel_qualifier = 'comprises'
-)
-SELECT s.evento, c.ordine, s.collo, s.movimento
-FROM sequenza s JOIN colli_ordini c ON c.collo = s.collo
-WHERE (s.movimento = 'apertura' AND s.precedente IS NOT 'apertura')
-   OR (s.movimento = 'chiusura' AND s.precedente = 'apertura')
-"""
 
 SCHEMA = """
 CREATE TABLE stato_ordine (
@@ -82,23 +56,6 @@ class Lotto:
     istante_ns: int
     stati: tuple
     registro: tuple
-
-
-def valori_stato(valori):
-    previsti, consegnati, colli, prima, completa, tentativi, eccezioni = valori
-    return previsti, consegnati, colli, iso(prima), iso(completa), tentativi, eccezioni
-
-
-def movimenti_eccezioni(cambi, eccezioni_attive):
-    for cambio in cambi:
-        evento = cambio.evento
-        chiave = (cambio.ordine, evento.oggetto)
-        if "eccezione_aperta" in cambio.indicatori:
-            eccezioni_attive.add(chiave)
-            yield (evento.id, *chiave, "apertura", cambio.emissione_ns)
-        elif evento.tipo == CONSEGNA and chiave in eccezioni_attive:
-            eccezioni_attive.remove(chiave)
-            yield (evento.id, *chiave, "chiusura", cambio.emissione_ns)
 
 
 def prepara_eventi(righe, con_registro):
