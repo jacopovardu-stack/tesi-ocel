@@ -53,6 +53,7 @@ lotto pubblica altri 7 eventi.
 | --- | --- |
 | Comando base | Due finestre e aggiornamento dell'ordine in circa un minuto |
 | `--confronta-latenza` | Confronto tra il profilo base e una coda FIFO a servizio simulato |
+| `--confronta-raffica` | Confronto tra invii distribuiti e dieci eventi inviati insieme allo stesso broker FIFO |
 | `--fuori-ordine` | Elaborazione e pubblicazione quando il tentativo fallito arriva in ritardo |
 
 In DBeaver apri `output_demo_sqlite/replay_distribuito.sqlite`. Lo stesso

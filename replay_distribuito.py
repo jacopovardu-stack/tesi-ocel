@@ -29,6 +29,7 @@ CONSEGNA_DEMO = "deliver_p-660995"
 ARCHIVIO = Path("output_demo_sqlite/replay_distribuito.sqlite")
 SERVIZIO_BASE_MS = (0, 0)
 SERVIZIO_CODA_MS = (350, 850)
+EVENTI_RAFFICA = 10
 RITARDO_DEMO = RitardoTrasporto("fail_p-660995_273", FINESTRA_NS, 2000)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS esecuzioni_distribuite (
@@ -107,6 +108,11 @@ CREATE TABLE IF NOT EXISTS profili_riordino (
     evento_trattenuto TEXT NOT NULL,
     confine_ns INTEGER NOT NULL,
     attesa_ms INTEGER NOT NULL CHECK (attesa_ms > 0)
+);
+CREATE TABLE IF NOT EXISTS profili_raffica (
+    run_id INTEGER PRIMARY KEY REFERENCES profili_broker(run_id),
+    chiusura_ns INTEGER NOT NULL,
+    numero_eventi INTEGER NOT NULL CHECK (numero_eventi > 1)
 );
 CREATE TABLE IF NOT EXISTS misure_latenza (
     run_id INTEGER NOT NULL REFERENCES profili_broker(run_id),
@@ -191,11 +197,17 @@ def applica(motore, messaggio):
     return motore.applica(evento, messaggio["emissione_ns"])
 
 
-def invia_al_broker(indirizzo, messaggio, scadenza_ns):
+def invia_al_broker(indirizzo, invii):
+    # La richiesta della raffica parte alla scadenza pianificata dell'ultimo evento.
+    scadenza_ns, _ = invii[-1]
     while (residuo := scadenza_ns - time.perf_counter_ns()) > 0:
         time.sleep(residuo / NS)
-    messaggio.update(pianificato_ns=scadenza_ns, invio_utc=ora_utc(), invio_ns=time.perf_counter_ns())
-    richiesta(indirizzo, "/messaggi", [messaggio])
+    invio_utc = ora_utc()
+    invio_ns = time.perf_counter_ns()
+    richiesta(indirizzo, "/messaggi", [
+        {**messaggio, "pianificato_ns": pianificato, "invio_ns": invio_ns, "invio_utc": invio_utc}
+        for pianificato, messaggio in invii
+    ])
 
 
 def produci(args):
@@ -210,10 +222,21 @@ def produci(args):
     print(f"[Produttore] Precaricati {len(storico)} eventi. Replay da {INIZIO:%H:%M} UTC.")
     inizio = time.perf_counter_ns()
     for fine in range(FINESTRA_NS, DURATA_NS + 1, FINESTRA_NS):
+        finestra = []
         while arrivi and arrivi[0][0] < fine:
             tempo, evento = arrivi.popleft()
-            invia_al_broker(args.broker, codifica(tempo, evento), inizio + round(tempo / args.velocita))
-        invia_al_broker(args.broker, {"chiusura_ns": fine}, inizio + round(fine / args.velocita))
+            finestra.append((inizio + round(tempo / args.velocita), codifica(tempo, evento)))
+        numero_raffica = EVENTI_RAFFICA if args.invia_raffica and fine == FINESTRA_NS else 0
+        separazione = len(finestra) - numero_raffica
+        if separazione < 0:
+            raise ValueError("La prima finestra non contiene abbastanza eventi per la raffica.")
+        for invio in finestra[:separazione]:
+            invia_al_broker(args.broker, [invio])
+        if numero_raffica:
+            invia_al_broker(args.broker, finestra[separazione:])
+            print(f"[Produttore] Inviati {numero_raffica} eventi insieme, prima della chiusura delle "
+                  f"{ora_log(fine):%H:%M} UTC.")
+        invia_al_broker(args.broker, [(inizio + round(fine / args.velocita), {"chiusura_ns": fine})])
 
 
 def avanza(db, run_id, percorso, posizione):
@@ -417,7 +440,7 @@ def termina(processo):
         processo.wait()
 
 
-def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, ritardo):
+def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, *, ritardo, raffica):
     percorso = Path(__file__).resolve()
     # Su Windows avvia il binario Python direttamente per gestire il PID del servizio.
     python = getattr(sys, "_base_executable", sys.executable)
@@ -446,7 +469,10 @@ def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, ritardo):
             processo = subprocess.Popen([*comando, "--ruolo", ruolo, "--file-misure", str(file)])
             risorse.callback(termina, processo)
             processi[ruolo] = processo
-        prod = subprocess.Popen([*comando, "--ruolo", "produttore"])
+        comando_produttore = [*comando, "--ruolo", "produttore"]
+        if raffica:
+            comando_produttore.append("--invia-raffica")
+        prod = subprocess.Popen(comando_produttore)
         risorse.callback(termina, prod)
         processi["produttore"] = prod
         processi_attivi = ", ".join(f"{ruolo} PID {p.pid}" for ruolo, p in processi.items())
@@ -499,7 +525,27 @@ def verifica_riordino(db, run_id, ritardo):
     print(f"[Riordino] Lotto completo pubblicato {ritardo_lotto:.0f} ms dopo la scadenza.")
 
 
-def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=None):
+def verifica_raffica(db, run_id, riferimento_run_id):
+    invii = db.execute("""
+        SELECT invio_ns, ingresso_broker_ns FROM misure_latenza
+        WHERE run_id = ? AND percorso = ? AND chiusura_ns = ? AND evento IS NOT NULL
+        ORDER BY posizione DESC LIMIT ?
+    """, (run_id, EVENT_DRIVEN, FINESTRA_NS, EVENTI_RAFFICA)).fetchall()
+    if len(invii) != EVENTI_RAFFICA or len(set(invii)) != 1:
+        raise ValueError("Le misure non confermano un unico invio e ingresso al broker per tutta la raffica.")
+    riferimento, raffica = [
+        db.execute("""
+            SELECT evento, servizio_broker_ns FROM misure_latenza
+            WHERE run_id = ? AND percorso = ? AND evento IS NOT NULL ORDER BY posizione
+        """, (prova, EVENT_DRIVEN)).fetchall()
+        for prova in (riferimento_run_id, run_id)
+    ]
+    if riferimento != raffica:
+        raise ValueError("Gli eventi o i tempi di servizio differiscono tra le due prove FIFO.")
+    print(f"[Raffica] Verificati {EVENTI_RAFFICA} eventi con lo stesso istante di ingresso al broker.")
+
+
+def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=None, raffica=False):
     with db:
         run_id = db.execute("""
             INSERT INTO esecuzioni_distribuite (
@@ -512,6 +558,8 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
         if ritardo:
             db.execute("INSERT INTO profili_riordino VALUES (?, ?, ?, ?)",
                        (run_id, ritardo.evento, ritardo.confine_ns, ritardo.attesa_ms))
+        if raffica:
+            db.execute("INSERT INTO profili_raffica VALUES (?, ?, ?)", (run_id, FINESTRA_NS, EVENTI_RAFFICA))
     stato = "errore"
     try:
         print(f"Esecuzione {run_id} | {args.archivio}")
@@ -525,7 +573,7 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
             attesa_coda_s += ritardo.attesa_ms * MS / NS
             print(f"[Broker] Trattiene {ritardo.evento} fino a {ritardo.attesa_ms} ms dopo il marcatore "
                   f"delle {ora_log(ritardo.confine_ns):%H:%M} UTC.", flush=True)
-        misure = esegui_processi(args, run_id, servizio_ms, attesa_coda_s, ritardo)
+        misure = esegui_processi(args, run_id, servizio_ms, attesa_coda_s, ritardo=ritardo, raffica=raffica)
         # Le scritture di misura arrivano dopo il completamento di entrambi i consumer.
         with db:
             db.executemany("""
@@ -538,6 +586,8 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
         verifica(db, run_id, piano)
         if ritardo:
             verifica_riordino(db, run_id, ritardo)
+        if raffica:
+            verifica_raffica(db, run_id, riferimento_run_id)
         stato = "completata"
     except KeyboardInterrupt:
         stato = "interrotta"
@@ -550,13 +600,14 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
     return run_id
 
 
-def stampa_confronto(db, base, carico):
-    for run_id, scenario in ((base, "base"), (carico, "coda FIFO")):
-        eventi, accodati = db.execute("""
-            SELECT COUNT(*), COALESCE(SUM(coda_broker_ms > 0), 0)
+def stampa_confronto(db, prove):
+    for run_id, scenario in prove:
+        eventi, accodati, attesa_massima = db.execute("""
+            SELECT COUNT(*), COALESCE(SUM(coda_broker_ms > 0), 0), COALESCE(MAX(coda_broker_ms), 0)
             FROM latenze_replay WHERE run_id = ? AND percorso = ? AND evento IS NOT NULL
         """, (run_id, EVENT_DRIVEN)).fetchone()
-        print(f"[Latenze reali] Run {run_id}, {scenario}, {accodati} eventi su {eventi} in attesa in coda")
+        print(f"[Latenze reali] Run {run_id}, {scenario}, {accodati} eventi su {eventi} in attesa in coda. "
+              f"Attesa massima {attesa_massima:.0f} ms.")
         for movimento, coda, servizio, avviso, anticipo in db.execute("""
             SELECT r.movimento, e.coda_broker_ms, e.servizio_broker_ms, e.invio_a_pubblicazione_ms,
                    m.invio_a_pubblicazione_ms - e.invio_a_pubblicazione_ms
@@ -580,6 +631,8 @@ def avvia(args):
     if args.archivio == args.database or (args.archivio.exists() and args.database.samefile(args.archivio)):
         raise ValueError("Il database OCEL e l'archivio operativo devono essere distinti.")
     piano = piano_log(args.database)
+    if args.confronta_raffica and sum(0 <= t < FINESTRA_NS for t, _ in piano) < EVENTI_RAFFICA:
+        raise ValueError(f"La prima finestra deve contenere almeno {EVENTI_RAFFICA} eventi per la prova.")
     ritardo = RITARDO_DEMO if args.fuori_ordine else None
     if ritardo:
         eventi_finestra = {e.id: i for i, (t, e) in enumerate(piano) if 0 <= t < ritardo.confine_ns}
@@ -590,10 +643,16 @@ def avvia(args):
     args.archivio.parent.mkdir(parents=True, exist_ok=True)
     with closing(apri_archivio(args.archivio)) as db:
         configura_archivio(db, args.archivio)
-        base = esegui(db, args, piano, SERVIZIO_BASE_MS, ritardo=ritardo)
-        if args.confronta_latenza:
+        if args.confronta_raffica:
+            riferimento = esegui(db, args, piano, SERVIZIO_CODA_MS)
+            carico = esegui(db, args, piano, SERVIZIO_CODA_MS, riferimento_run_id=riferimento, raffica=True)
+            stampa_confronto(db, ((riferimento, "FIFO a invii distribuiti"), (carico, "FIFO con raffica")))
+        elif args.confronta_latenza:
+            base = esegui(db, args, piano, SERVIZIO_BASE_MS)
             carico = esegui(db, args, piano, SERVIZIO_CODA_MS, riferimento_run_id=base)
-            stampa_confronto(db, base, carico)
+            stampa_confronto(db, ((base, "base"), (carico, "coda FIFO")))
+        else:
+            esegui(db, args, piano, SERVIZIO_BASE_MS, ritardo=ritardo)
 
 
 def main():
@@ -605,6 +664,8 @@ def main():
     scenari = parser.add_mutually_exclusive_group()
     scenari.add_argument("--confronta-latenza", action="store_true",
                          help="Ripete lo stesso tratto con una coda FIFO a tempi di servizio simulati.")
+    scenari.add_argument("--confronta-raffica", action="store_true",
+                         help="Confronta l'invio distribuito con una raffica degli ultimi dieci eventi della prima finestra.")
     scenari.add_argument("--fuori-ordine", action="store_true",
                          help="Ritarda il tentativo di consegna fallito oltre il marcatore delle 16:00 UTC.")
     parser.add_argument("--seme", type=int, default=42, help="Seme dei tempi di servizio simulati (default 42).")
@@ -612,6 +673,7 @@ def main():
     parser.add_argument("--broker", help=argparse.SUPPRESS)
     parser.add_argument("--run-id", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--file-misure", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--invia-raffica", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
         if args.ruolo is None:

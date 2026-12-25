@@ -129,8 +129,9 @@ lo stesso evento. Puoi rileggere il confronto per `o-991728` in DBeaver.
 WITH ultima AS (
     SELECT p.run_id, p.riferimento_run_id
     FROM profili_broker p
+    JOIN profili_broker b ON b.run_id = p.riferimento_run_id
     JOIN esecuzioni_distribuite e ON e.run_id = p.run_id
-    WHERE p.riferimento_run_id IS NOT NULL AND e.stato = 'completata'
+    WHERE b.servizio_max_ms = 0 AND e.stato = 'completata'
     ORDER BY p.run_id DESC LIMIT 1
 ), prove AS (
     SELECT riferimento_run_id AS run_id, 'Base' AS scenario FROM ultima
@@ -201,4 +202,73 @@ JOIN latenze_replay l ON l.run_id = u.run_id
 WHERE (l.percorso = 'event-driven' AND l.evento IN (u.evento_trattenuto, 'deliver_p-660995'))
    OR (l.percorso = 'micro-batch' AND l.evento IS NULL AND l.chiusura_ns = u.confine_ns)
 ORDER BY l.posizione_arrivo;
+```
+
+## Esperimento con una raffica
+
+Quanto aspetta un evento quando ne arrivano dieci insieme? Il comando
+ripete lo stesso tratto due volte e usa in entrambe le prove la coda FIFO
+con servizio simulato da 350 a 850 ms e lo stesso seme. Alla velocità
+predefinita il confronto dura circa due minuti.
+
+```powershell
+.\.venv\Scripts\python.exe .\replay_distribuito.py --confronta-raffica
+```
+
+Nel primo replay il produttore invia ogni evento al suo orario previsto.
+Nel secondo trattiene gli ultimi dieci eventi della prima finestra e li
+manda in un'unica richiesta quando è ora di emettere il decimo. I dieci
+messaggi entrano nello stesso istante nella coda e conservano i timestamp
+storici e la sequenza del log. Il marcatore delle 16:00 segue gli eventi
+e il micro-batch pubblica il lotto quando li ha tutti disponibili.
+
+L'attesa presso il produttore compare in `ritardo_invio_ms`. Il tempo
+misurato in `coda_broker_ms` parte dall'ingresso nel broker e termina
+all'inizio del servizio simulato. Il comando verifica gli output con SQL
+e controlla che il broker abbia assegnato a ogni evento lo stesso tempo di
+servizio nelle due prove.
+
+Con seme 42 e velocità 2, le esecuzioni 9 e 10 hanno prodotto i seguenti
+risultati per il lotto delle 16:00 UTC.
+
+| Misura | Invii distribuiti | Raffica da dieci |
+| --- | ---: | ---: |
+| Eventi in attesa nel broker | 3 su 13 | 9 su 13 |
+| Attesa massima nella coda | 616 ms | 5.133 ms |
+| Ritardo del lotto dopo la chiusura prevista | 1.004 ms | 5.902 ms |
+
+Il primo lotto contiene gli stessi 13 eventi e pubblica `o-991728` a 2/2
+articoli consegnati in entrambe le prove.
+
+In DBeaver, questa query confronta la prima finestra delle ultime due
+esecuzioni abbinate. `attesa_massima_ms` indica il tempo più lungo
+trascorso in coda da un evento del lotto. `ritardo_invio_max_ms` comprende
+l'attesa presso il produttore. `ritardo_lotto_ms` misura lo scarto fra la
+chiusura prevista e il commit del lotto.
+
+```sql
+WITH ultima AS (
+    SELECT f.run_id, p.riferimento_run_id, f.chiusura_ns
+    FROM profili_raffica f
+    JOIN profili_broker p ON p.run_id = f.run_id
+    JOIN esecuzioni_distribuite e ON e.run_id = f.run_id
+    WHERE e.stato = 'completata'
+    ORDER BY f.run_id DESC LIMIT 1
+), prove AS (
+    SELECT riferimento_run_id AS run_id, chiusura_ns, 'FIFO a invii distribuiti' AS scenario FROM ultima
+    UNION ALL
+    SELECT run_id, chiusura_ns, 'FIFO con raffica' FROM ultima
+)
+SELECT p.run_id, p.scenario, COUNT(*) AS eventi_lotto,
+       SUM(a.coda_broker_ms > 0) AS eventi_in_coda,
+       ROUND(MAX(a.coda_broker_ms), 1) AS attesa_massima_ms,
+       ROUND(MAX(a.ritardo_invio_ms), 1) AS ritardo_invio_max_ms,
+       ROUND(l.pianificato_a_pubblicazione_ms, 1) AS ritardo_lotto_ms
+FROM prove p
+JOIN latenze_replay a ON a.run_id = p.run_id AND a.chiusura_ns = p.chiusura_ns
+                    AND a.percorso = 'event-driven' AND a.evento IS NOT NULL
+JOIN latenze_replay l ON l.run_id = p.run_id AND l.chiusura_ns = p.chiusura_ns
+                    AND l.percorso = 'micro-batch' AND l.evento IS NULL
+GROUP BY p.run_id, p.scenario, l.pianificato_a_pubblicazione_ms
+ORDER BY p.run_id;
 ```
