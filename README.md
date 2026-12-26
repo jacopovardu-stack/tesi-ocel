@@ -33,6 +33,38 @@ e i due consumer girano come processi separati sullo stesso PC. I moduli
 usati dal replay sono `replay_distribuito.py`, `broker_ocel.py`,
 `replay_ocel.py` e `riferimento_ocel.py`.
 
+## Importazione della sorgente in SQL Server
+
+Il replay e il consuntivo attuali usano ancora SQLite. Per preparare la
+sorgente SQL Server, completa i primi due passaggi dell'avvio rapido.
+La configurazione provata su Windows usa SQL Server 2025 Standard Developer
+su localhost, autenticazione Windows e Microsoft ODBC Driver 18 for SQL Server.
+
+1. In SSMS esegui [crea_database.sql](sql/crea_database.sql). Verifica che
+   OCEL_SOURCE e LOGISTICS_DWH risultino entrambi ONLINE.
+2. Nella radice del repository esegui in PowerShell
+
+   ~~~powershell
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+   .\.venv\Scripts\python.exe .\importa_ocel.py
+   ~~~
+
+La prima importazione richiede lo schema dbo vuoto in OCEL_SOURCE.
+Lo script conserva gli offset dei timestamp e confronta tutte le righe con
+SQLite prima di confermare la transazione. Una nuova esecuzione verifica
+la copia esistente. LOGISTICS_DWH è riservato alle pipeline successive.
+
+Il dataset v3 contiene 23 tabelle e 258.171 righe complessive, con
+21.008 eventi di 11 tipi e 2.000 ordini. Per controllare i conteggi in SSMS
+esegui la query seguente.
+
+~~~sql
+SELECT ocel_type, COUNT(*) AS numero_eventi
+FROM OCEL_SOURCE.dbo.[event]
+GROUP BY ocel_type
+ORDER BY numero_eventi DESC;
+~~~
+
 ## Replay con broker e processi separati
 
 Il riproduttore invia il tratto del 20 febbraio 2024 dalle 15:00 alle 17:00 UTC
