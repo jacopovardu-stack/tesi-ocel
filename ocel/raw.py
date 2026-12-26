@@ -3,12 +3,10 @@
 import json
 from collections import defaultdict
 from contextlib import closing
-from itertools import batched
 
 import pyodbc
 
 from . import LOGISTICS_DWH, SQL
-from .broker import RAW, richiesta
 from .motore import utc
 
 
@@ -144,30 +142,6 @@ def registra(db, run_id, messaggi, eventi, oggetti, attributi, coppie):
     oggetti.update(nuovi_oggetti)
     attributi.update(variazioni)
     coppie.update(nuove_coppie)
-
-
-def consuma(indirizzo, run_id, fine):
-    with closing(pyodbc.connect(LOGISTICS_DWH, timeout=8, autocommit=False)) as db:
-        with db:
-            db.execute(SCHEMA.read_text(encoding="utf-8"))
-            stato = leggi_raw(db, run_id)
-        posizione = 0
-        ultima_posizione = None
-        # Con un ritardo di trasporto il marcatore finale può precedere un evento.
-        while ultima_posizione is None or posizione < ultima_posizione:
-            messaggi = richiesta(indirizzo, f"/{RAW}/{posizione}")
-            storico = [m for m in messaggi if m.get("emissione_ns", 0) < 0]
-            for blocco in batched(storico, 500):
-                registra(db, run_id, blocco, *stato)
-            for m in messaggi:
-                if m.get("emissione_ns", 0) < 0:
-                    continue
-                registra(db, run_id, [m], *stato)
-                if "evento" in m:
-                    print(f"[RAW] {m['evento']} | {len(m['relazioni'])} relazioni evento-oggetto")
-                if m.get("chiusura_ns") == fine:
-                    ultima_posizione = m["posizione"]
-            posizione += len(messaggi)
 
 
 def verifica_raw(run_id, piano, contesto):

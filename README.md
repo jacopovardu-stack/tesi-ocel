@@ -6,14 +6,17 @@ L'ordine `o-991728` mostra perché la distinzione conta. Alle 15:48:17 UTC falli
 
 Progetto di tesi di Jacopo Ardu, laurea magistrale LM-31 in Ingegneria Gestionale.
 
+Per seguire un ordine dalla sorgente fino alle tabelle operative e capire le scelte di progetto, leggi [Dal tentativo fallito al consuntivo](docs/architettura.md).
+
 ## Come funziona
 
-Il produttore legge `OCEL_SOURCE` e invia gli eventi a un broker HTTP locale. Tre processi indipendenti ricevono gli stessi dati e scrivono in `LOGISTICS_DWH`. Tutti i processi girano su un solo PC.
+Il produttore legge `OCEL_SOURCE` e invia gli eventi a un broker HTTP locale. Con `--raw` un unico consumer acquisisce i dati e aggiorna le tabelle operative (OPS). Un secondo consumer legge gli stessi messaggi per il confronto micro-batch. Entrambi scrivono in `LOGISTICS_DWH` e girano sullo stesso PC.
 
 | Percorso | Quando scrive | Cosa conserva |
 | --- | --- | --- |
-| [RAW](docs/modello-raw.md) | All'arrivo di ogni evento | Evento, oggetti coinvolti e relativi legami |
-| [Event-driven](docs/replay-distribuito.md) | Quando si apre o si chiude un'eccezione di consegna | Un movimento per ordine e collo |
+| [RAW](docs/modello-raw.md) | Per ogni evento in sequenza | Evento, oggetti coinvolti e relativi legami |
+| [OPS](sql/crea_ops.sql) | Dopo il commit RAW di un evento rilevante | Un episodio per collo o articolo, aggiornato fino alla chiusura |
+| [Registro event-driven](docs/replay-distribuito.md) | Quando si apre o si chiude un'eccezione di consegna | Un movimento per ordine e collo |
 | [Micro-batch](docs/replay-distribuito.md) | Quando la finestra oraria è completa | Tutti gli eventi del lotto e lo stato degli ordini modificati |
 
 Il [consuntivo batch](docs/consuntivo.md) si avvia separatamente. Legge lo storico di `OCEL_SOURCE` e ricostruisce una riga per ordine, anche a replay fermo.
@@ -48,9 +51,9 @@ Lo script legge il file originale in sola lettura e confronta le 258.171 righe d
 .\.venv\Scripts\python.exe .\replay_distribuito.py --raw
 ```
 
-Il replay riproduce due ore del 20 febbraio 2024, dalle 15:00 alle 17:00 UTC, in circa un minuto oltre al precaricamento e ai controlli. Senza `--raw` restano attivi event-driven e micro-batch.
+Il replay riproduce due ore del 20 febbraio 2024, dalle 15:00 alle 17:00 UTC, in circa un minuto oltre al precaricamento e ai controlli. Senza `--raw` si esegue il confronto tra registro event-driven e micro-batch senza alimentare RAW e OPS.
 
-In SSMS apri `LOGISTICS_DWH` e segui la [prova sull'ordine o-991728](docs/replay-distribuito.md#osservare-la-prova-in-ssms). Il `run_id` stampato a terminale identifica la stessa prova negli schemi `raw` e `replay`. A fine esecuzione il controllo deve riconciliare **20 eventi, 1.807 stati finali e 8 movimenti di eccezione**.
+In SSMS apri `LOGISTICS_DWH` e segui la [prova sull'ordine o-991728](docs/replay-distribuito.md#osservare-la-prova-in-ssms). Il `run_id` stampato a terminale identifica la stessa prova negli schemi `raw`, `ops` e `replay`. Il controllo deve riconciliare **20 eventi, 1.807 stati finali e 8 movimenti di eccezione**. Includendo lo storico precaricato, OPS deve contenere 191 episodi di consegna e 1.433 indisponibilità.
 
 ### Calcolare il consuntivo
 

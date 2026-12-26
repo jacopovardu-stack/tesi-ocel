@@ -8,7 +8,7 @@ Dopo la [configurazione iniziale](../README.md#avvio-rapido-su-windows), esegui 
 .\.venv\Scripts\python.exe .\replay_distribuito.py --raw
 ```
 
-Il produttore legge `OCEL_SOURCE` e precarica 18.789 eventi precedenti alle 15:00 UTC del 20 febbraio 2024. Questo permette di ricostruire gli ordini già in corso. Il broker HTTP conserva i messaggi in memoria su `127.0.0.1`. Ogni processo tiene traccia della propria posizione e può avanzare indipendentemente dagli altri. L'opzione `--raw` attiva anche la [registrazione continua](modello-raw.md).
+Il produttore legge `OCEL_SOURCE` e precarica 18.789 eventi precedenti alle 15:00 UTC del 20 febbraio 2024. Questo permette di ricostruire gli ordini già in corso. Il broker HTTP conserva i messaggi in memoria su `127.0.0.1`. Con `--raw` il consumer event-driven gestisce sia la [registrazione continua](modello-raw.md) sia gli episodi OPS. Il micro-batch ha una posizione indipendente nel broker.
 
 ## Osservare la prova in SSMS
 
@@ -49,6 +49,21 @@ ORDER BY chiusura_ns;
 
 La chiusura a zero secondi rappresenta il precaricamento. In `stato_micro_batch` compaiono solo gli ordini modificati in ciascun lotto. Se un ordine manca nella seconda finestra, resta valido il suo ultimo stato pubblicato.
 
+Con `--raw` esegui anche questo controllo in sola lettura. Per osservare l'apertura con calma puoi avviare la prova con `--raw --velocita 1`. Il collo passa da `APERTA` a `RISOLTA` sulla stessa riga. L'articolo esaurito compare già prima delle 16:00. Evita di eseguire `verifica_ops.sql` durante il collaudo perché richiama le procedure di ricostruzione.
+
+```sql
+USE LOGISTICS_DWH;
+DECLARE @run_id bigint = (SELECT MAX(run_id) FROM replay.esecuzioni_distribuite);
+
+SELECT run_id, package_id, stato, numero_tentativi, evento_apertura, evento_chiusura
+FROM ops.eccezioni_consegna
+WHERE run_id = @run_id AND package_id = 'p-660995';
+
+SELECT run_id, item_id, stato, evento_apertura, evento_riordino, evento_chiusura
+FROM ops.indisponibilita_articoli
+WHERE run_id = @run_id AND item_id = 'i-886960';
+```
+
 Il replay crea le [tabelle di destinazione](../sql/crea_replay.sql) al primo avvio. Alla fine confronta i 20 eventi dei lotti con la sorgente. Un [ricalcolo SQL in memoria](../sql/sqlite/verifica_replay.sql) verifica gli stati a ogni chiusura e gli 8 movimenti. Al termine gli ordini osservati sono 1.807.
 
 ## Come leggere i tempi
@@ -68,12 +83,12 @@ Il campo `scrittura_utc` viene valorizzato prima del commit. Per misurare la pub
 | `invio_a_pubblicazione_ms` | Dall'invio del messaggio alla conferma del commit |
 | `pianificato_a_pubblicazione_ms` | Per il marcatore di fine finestra, ritardo del lotto rispetto alla scadenza prevista |
 
-Per l'event-driven il tempo di pubblicazione è valorizzato solo se l'evento genera un movimento. Le tre prove seguenti si eseguono separatamente. Le query selezionano l'ultima prova completata del tipo indicato.
+Il consumer event-driven registra il tempo di pubblicazione quando cambia un episodio OPS o viene scritto un movimento di consegna. Con `--raw` la misura dalla ricezione include l'eventuale attesa per il riordino, il commit RAW e quello operativo. Le tre prove seguenti si eseguono separatamente. Le query selezionano l'ultima prova completata del tipo indicato.
 
 ## Quanto incide la coda del broker?
 
 ```powershell
-.\.venv\Scripts\python.exe .\replay_distribuito.py --confronta-latenza
+.\.venv\Scripts\python.exe .\replay_distribuito.py --raw --confronta-latenza
 ```
 
 La prima esecuzione usa un tempo di servizio simulato nullo. La seconda serve gli eventi in ordine di ingresso (FIFO), estraendo per ciascuno un tempo uniforme tra 350 e 850 ms. Il seme predefinito è 42. A parità di sequenza il seme rende ripetibili i tempi assegnati, mentre il carico del PC può cambiare i tempi osservati.
@@ -110,7 +125,7 @@ ORDER BY p.run_id, r.posizione;
 ## Cosa succede se arriva prima la consegna?
 
 ```powershell
-.\.venv\Scripts\python.exe .\replay_distribuito.py --fuori-ordine
+.\.venv\Scripts\python.exe .\replay_distribuito.py --raw --fuori-ordine
 ```
 
 Il produttore mantiene l'ordine storico. Il broker trattiene `fail_p-660995_273` fino a due secondi reali dopo il rilascio del marcatore delle 16:00. Il consumer riceve prima `deliver_p-660995`, ma aspetta il messaggio mancante prima di elaborare la consegna. L'eccezione viene quindi aperta e chiusa nella sequenza corretta.
@@ -140,7 +155,7 @@ ORDER BY l.posizione_arrivo;
 ## Cosa cambia se dieci eventi arrivano insieme?
 
 ```powershell
-.\.venv\Scripts\python.exe .\replay_distribuito.py --confronta-raffica
+.\.venv\Scripts\python.exe .\replay_distribuito.py --raw --confronta-raffica
 ```
 
 Entrambe le esecuzioni usano la stessa coda FIFO e lo stesso seme. Nella seconda il produttore trattiene gli ultimi dieci eventi della prima ora e li invia insieme alla scadenza del decimo. I timestamp storici e l'ordine restano invariati. Il programma verifica che i dieci eventi entrino insieme nel broker e che i tempi di servizio assegnati coincidano nelle due prove.

@@ -1,8 +1,8 @@
 # Acquisizione continua nel RAW
 
-Un articolo esaurito compare nel RAW appena il processo riceve l'evento. Lo stesso evento entra nel registro micro-batch alla chiusura della finestra. Il registro delle eccezioni di consegna lo esclude. Si possono così osservare tre trattamenti diversi dello stesso flusso.
+Quando un articolo risulta esaurito, il consumer event-driven salva l'evento nel RAW. Subito dopo il commit apre un episodio in `ops.indisponibilita_articoli`. Il micro-batch registra lo stesso evento alla chiusura della finestra.
 
-Dopo la [configurazione iniziale](../README.md#avvio-rapido-su-windows), avvia il replay con il terzo consumer.
+Dopo la [configurazione iniziale](../README.md#avvio-rapido-su-windows), avvia il replay con RAW e OPS.
 
 ```powershell
 .\.venv\Scripts\python.exe .\replay_distribuito.py --raw
@@ -35,7 +35,7 @@ La prima query distingue i 18.789 eventi precaricati, con `emission_time` nullo,
 
 ## Le cinque tabelle
 
-Il consumer crea lo [schema RAW](../sql/crea_raw.sql) al primo avvio. Il `run_id` fa parte delle chiavi e collega ogni riga alla prova registrata in `replay.esecuzioni_distribuite`. Le query che uniscono le tabelle devono includerlo per evitare di mescolare prove diverse.
+Il replay prepara lo [schema RAW](../sql/crea_raw.sql) e le [procedure OPS](../sql/crea_ops.sql) prima di avviare i processi. Il `run_id` fa parte delle chiavi e collega ogni riga alla prova registrata in `replay.esecuzioni_distribuite`. Le query che uniscono le tabelle devono includerlo per evitare di mescolare prove diverse.
 
 | Tabella | Cosa rappresenta una riga | Righe alle 17:00 UTC |
 | --- | --- | ---: |
@@ -47,7 +47,9 @@ Il consumer crea lo [schema RAW](../sql/crea_raw.sql) al primo avvio. Il `run_id
 
 Questi conteggi includono lo storico precedente alle 15:00 e le due ore riprodotte. Il log completo contiene 21.008 eventi, 10.840 oggetti di 6 tipi e 147.463 associazioni evento-oggetto.
 
-Durante il precaricamento il processo lavora in blocchi da 500 eventi. Durante la prova salva ogni evento e i dati collegati nella stessa transazione. Se riceve di nuovo lo stesso identificativo, controlla il contenuto e segnala eventuali differenze. In caso di interruzione, le transazioni già confermate restano consultabili. Il processo attende i messaggi mancanti anche quando il marcatore finale arriva in anticipo.
+Il consumer precarica lo storico in blocchi da 500 eventi e ricostruisce gli episodi OPS prima della prova. Durante il replay attende eventuali messaggi mancanti prima di salvare gli eventi successivi, anche se riguardano altri ordini. Se riceve di nuovo lo stesso identificativo, controlla il contenuto e segnala eventuali differenze.
+
+Il primo commit salva l'evento e i suoi legami. Il secondo conferma insieme le eventuali modifiche a OPS, i movimenti di consegna e la posizione del consumer. In caso di deadlock SQL Server nella seconda fase il consumer la ritenta una volta. Se la prova si interrompe tra i due commit, il RAW rimane consultabile e può essere più avanti di OPS. Il broker in memoria non consente la ripresa automatica dopo l'arresto.
 
 ## Quando diventano visibili attributi e legami?
 

@@ -17,8 +17,8 @@ from tempfile import TemporaryDirectory
 
 import pyodbc
 
-from ocel import LOGISTICS_DWH, OCEL_SOURCE, SQL
-from ocel.broker import NS, EVENT_DRIVEN, MICRO_BATCH, MS, RAW, RitardoTrasporto, richiesta
+from ocel import LOGISTICS_DWH, OCEL_SOURCE, SQL, ops, raw
+from ocel.broker import NS, EVENT_DRIVEN, MICRO_BATCH, MS, RitardoTrasporto, richiesta
 from ocel.contesto import Contesto, carica_contesto
 from ocel.motore import (
     Evento, Motore, leggi_eventi, normalizza_stati, utc,
@@ -175,34 +175,70 @@ def messaggi_in_sequenza(indirizzo):
                 yield pronto, ricevuto
 
 
+def precarica(messaggi, motore, db, run_id, stato_raw):
+    # Il produttore attende il marcatore iniziale prima di emettere eventi live.
+    blocco = []
+    for messaggio, _ in messaggi:
+        if messaggio.get("chiusura_ns") == 0:
+            if stato_raw is not None:
+                raw.registra(db, run_id, [*blocco, messaggio], *stato_raw)
+            with db:
+                avanza(db, run_id, EVENT_DRIVEN, messaggio["posizione"])
+                if stato_raw is not None:
+                    ops.ricostruisci(db, run_id)
+            return
+        if messaggio["emissione_ns"] >= 0:
+            raise ValueError("Evento live prima della chiusura del precaricamento.")
+        applica(motore, messaggio)
+        if stato_raw is not None:
+            blocco.append(messaggio)
+            if len(blocco) == 500:
+                raw.registra(db, run_id, blocco, *stato_raw)
+                blocco.clear()
+    raise ValueError("Precaricamento incompleto.")
+
+
+def pubblica(db, args, messaggio, movimenti):
+    # La posizione avanza nella stessa transazione delle proiezioni operative.
+    posizione = messaggio["posizione"]
+    with db:
+        avanza(db, args.run_id, EVENT_DRIVEN, posizione)
+        aggiornato = args.raw and ops.aggiorna(db, args.run_id, messaggio)
+        if movimenti:
+            scrittura = ora_utc()
+            db.cursor().executemany("INSERT INTO replay.registro_eccezioni VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (
+                (args.run_id, posizione, messaggio["evento"], cambio.ordine, messaggio["oggetto"],
+                 cambio.movimento, messaggio["storico_utc"], messaggio["emissione_ns"], messaggio["invio_utc"], scrittura)
+                for cambio in movimenti
+            ))
+    return time.perf_counter_ns() if aggiornato or movimenti else None
+
+
 def consuma_eventi(args, db):
     motore = Motore()
     misure = []
-    for messaggio, ricezione in messaggi_in_sequenza(args.broker):
-        posizione = messaggio["posizione"]
-        movimenti = ()
-        inizio_elaborazione = None
+    messaggi = messaggi_in_sequenza(args.broker)
+    stato_raw = raw.leggi_raw(db, args.run_id) if args.raw else None
+    precarica(messaggi, motore, db, args.run_id, stato_raw)
+    for messaggio, ricezione in messaggi:
+        inizio = time.perf_counter_ns()
+        if stato_raw is not None:
+            raw.registra(db, args.run_id, [messaggio], *stato_raw)
+        movimenti = []
         if "evento" in messaggio:
-            storico = messaggio["emissione_ns"] < 0
-            if not storico:
-                inizio_elaborazione = time.perf_counter_ns()
-            cambi = applica(motore, messaggio)
-            if storico:
-                continue
-            movimenti = [c for c in cambi if c.movimento]
-        with db:
-            if movimenti:
-                scrittura = ora_utc()
-                db.cursor().executemany("INSERT INTO replay.registro_eccezioni VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (
-                    (args.run_id, posizione, messaggio["evento"], cambio.ordine, messaggio["oggetto"],
-                     cambio.movimento, messaggio["storico_utc"], messaggio["emissione_ns"], messaggio["invio_utc"], scrittura)
-                    for cambio in movimenti
-                ))
-            avanza(db, args.run_id, EVENT_DRIVEN, posizione)
+            movimenti = [c for c in applica(motore, messaggio) if c.movimento]
+        try:
+            pubblicazione = pubblica(db, args, messaggio, movimenti)
+        except pyodbc.Error as errore:
+            # SQL Server ha annullato la transazione per deadlock. Il RAW è già confermato.
+            if errore.args[0] != "40001":
+                raise
+            pubblicazione = pubblica(db, args, messaggio, movimenti)
         if "evento" in messaggio:
-            pubblicazione = time.perf_counter_ns() if movimenti else None
-            misure.append(misura(args.run_id, EVENT_DRIVEN, messaggio, ricezione,
-                                 pubblicazione, inizio_elaborazione))
+            misure.append(misura(args.run_id, EVENT_DRIVEN, messaggio, ricezione, pubblicazione, inizio))
+            if args.raw:
+                esito = "RAW + OPS" if pubblicazione is not None else "RAW"
+                print(f"[{esito}] {messaggio['evento']} | {len(messaggio['relazioni'])} relazioni evento-oggetto")
         for cambio in movimenti:
             if cambio.ordine == ORDINE_DEMO:
                 print(f"[Event-driven] {utc(messaggio['storico_utc']):%H:%M:%S} UTC | "
@@ -258,7 +294,7 @@ def consuma_finestre(args, db):
             return misure
 
 
-def verifica(archivio, run_id, piano, aggiornamenti=0):
+def verifica(archivio, run_id, piano, aggiornamenti=0, *, con_ops=False):
     tempi = [tempo for tempo, _ in piano]
     dal = bisect_left(tempi, 0)
     attesi = [
@@ -304,7 +340,16 @@ def verifica(archivio, run_id, piano, aggiornamenti=0):
         SELECT percorso, COUNT(evento), COUNT(*) - COUNT(evento), COUNT(pubblicazione_ns)
         FROM replay.misure_latenza WHERE run_id = ? GROUP BY percorso
     """, (run_id,))}
-    eventi_avvisati = len({r[0] for r in registro})
+    pubblicati = {r[0] for r in registro}
+    if con_ops:
+        pubblicati.update(ops.eventi_pubblicati(archivio, run_id) & in_finestra)
+    misurati = {r[0] for r in archivio.execute("""
+        SELECT evento FROM replay.misure_latenza
+        WHERE run_id = ? AND percorso = ? AND pubblicazione_ns IS NOT NULL
+    """, (run_id, EVENT_DRIVEN))}
+    if misurati != pubblicati:
+        raise ValueError("Le latenze registrate divergono dagli eventi pubblicati.")
+    eventi_avvisati = len(pubblicati)
     finestre = DURATA_NS // FINESTRA_NS
     if (misure.get(EVENT_DRIVEN, (0, 0, 0)) != (len(attesi), 0, eventi_avvisati)
             or misure.get(MICRO_BATCH) != (len(attesi), finestre, len(attesi) + finestre)):
@@ -353,8 +398,6 @@ def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, *, ritardo, raffic
             python, "-u", str(percorso.parent / "ocel" / "broker.py"), "--seme", str(args.seme),
             "--servizio-ms", *map(str, servizio_ms),
         ]
-        if args.raw:
-            comando_broker.append("--raw")
         if ritardo:
             comando_broker.extend(("--trattieni", ritardo.evento, str(ritardo.confine_ns), str(ritardo.attesa_ms)))
         broker = subprocess.Popen(comando_broker, stdout=subprocess.PIPE, text=True)
@@ -366,11 +409,10 @@ def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, *, ritardo, raffic
         comando = [sys.executable, "-u", str(percorso), "--broker", indirizzo]
         file_misure = {ruolo: cartella_misure / f"{ruolo}.json" for ruolo in (EVENT_DRIVEN, MICRO_BATCH)}
         processi = {}
-        consumatori = (RAW, EVENT_DRIVEN, MICRO_BATCH) if args.raw else (EVENT_DRIVEN, MICRO_BATCH)
-        for ruolo in consumatori:
-            opzioni = ["--run-id", str(run_id), "--ruolo", ruolo]
-            if ruolo in file_misure:
-                opzioni.extend(["--file-misure", str(file_misure[ruolo])])
+        for ruolo, file in file_misure.items():
+            opzioni = ["--run-id", str(run_id), "--ruolo", ruolo, "--file-misure", str(file)]
+            if args.raw and ruolo == EVENT_DRIVEN:
+                opzioni.append("--raw")
             processo = subprocess.Popen([*comando, *opzioni])
             risorse.callback(termina, processo)
             processi[ruolo] = processo
@@ -493,10 +535,10 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
                     posizione_arrivo, ritardo_trasporto_ns, inizio_elaborazione_ns
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, misure)
-        verifica(db, run_id, piano, sum(t >= INIZIO for t, _ in args.contesto.autonomi))
+        verifica(db, run_id, piano, sum(t >= INIZIO for t, _ in args.contesto.autonomi), con_ops=args.raw)
         if args.raw:
-            from ocel.raw import verifica_raw
-            verifica_raw(run_id, piano, args.contesto)
+            raw.verifica_raw(run_id, piano, args.contesto)
+            ops.verifica(db, run_id, piano)
         if ritardo:
             verifica_riordino(db, run_id, ritardo)
         if raffica:
@@ -553,6 +595,9 @@ def avvia(args):
     with closing(apri_archivio()) as db:
         with db:
             db.execute((SQL / "crea_replay.sql").read_text(encoding="utf-8"))
+            if args.raw:
+                db.execute(raw.SCHEMA.read_text(encoding="utf-8"))
+                ops.prepara(db)
         if args.confronta_raffica:
             riferimento = esegui(db, args, piano, SERVIZIO_CODA_MS)
             carico = esegui(db, args, piano, SERVIZIO_CODA_MS, riferimento_run_id=riferimento, raffica=True)
@@ -584,8 +629,8 @@ def main():
     scenari.add_argument("--fuori-ordine", action="store_true",
                          help="Ritarda il tentativo di consegna fallito oltre il marcatore delle 16:00 UTC.")
     parser.add_argument("--seme", type=int, default=42, help="Seme dei tempi di servizio simulati (default 42).")
-    parser.add_argument("--raw", action="store_true", help="Acquisizione continua in LOGISTICS_DWH.raw.")
-    parser.add_argument("--ruolo", choices=("produttore", EVENT_DRIVEN, MICRO_BATCH, RAW), help=argparse.SUPPRESS)
+    parser.add_argument("--raw", action="store_true", help="Acquisizione RAW e aggiornamento OPS nello stesso consumer event-driven.")
+    parser.add_argument("--ruolo", choices=("produttore", EVENT_DRIVEN, MICRO_BATCH), help=argparse.SUPPRESS)
     parser.add_argument("--broker", help=argparse.SUPPRESS)
     parser.add_argument("--run-id", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--file-misure", type=Path, help=argparse.SUPPRESS)
@@ -596,9 +641,6 @@ def main():
             avvia(args)
         elif args.ruolo == "produttore":
             produci(args)
-        elif args.ruolo == RAW:
-            from ocel.raw import consuma
-            consuma(args.broker, args.run_id, DURATA_NS)
         else:
             consuma = consuma_eventi if args.ruolo == EVENT_DRIVEN else consuma_finestre
             with closing(apri_archivio()) as db:
