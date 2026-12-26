@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 import sqlite3
 import subprocess
 import sys
@@ -14,12 +15,12 @@ from itertools import batched
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from broker_ocel import EVENT_DRIVEN, MICRO_BATCH, MS, RAW, RitardoTrasporto, richiesta
-from contesto_ocel import Contesto, carica_contesto
-from replay_ocel import (
-    NS, Evento, Motore, leggi_eventi, movimenti_eccezioni, normalizza_stati, numero_positivo, utc, valori_stato,
+from ocel import ARCHIVIO, OCEL_SOURCE, SQL
+from ocel.broker import NS, EVENT_DRIVEN, MICRO_BATCH, MS, RAW, RitardoTrasporto, richiesta
+from ocel.contesto import Contesto, carica_contesto
+from ocel.motore import (
+    Evento, Motore, leggi_eventi, movimenti_eccezioni, normalizza_stati, utc, valori_stato,
 )
-from riferimento_ocel import REGISTRO_SQL, RIFERIMENTO_SQL, SCHEMA_RIFERIMENTO
 
 
 INIZIO = datetime(2024, 2, 20, 15, tzinfo=timezone.utc)
@@ -28,116 +29,11 @@ FINESTRA_NS = 60 * NS
 DURATA_NS = 2 * FINESTRA_NS
 ORDINE_DEMO = "o-991728"
 CONSEGNA_DEMO = "deliver_p-660995"
-ARCHIVIO = Path("output_demo_sqlite/replay_distribuito.sqlite")
+SQLITE = SQL / "sqlite"
 SERVIZIO_BASE_MS = (0, 0)
 SERVIZIO_CODA_MS = (350, 850)
 EVENTI_RAFFICA = 10
 RITARDO_DEMO = RitardoTrasporto("fail_p-660995_273", FINESTRA_NS, 2000)
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS esecuzioni_distribuite (
-    run_id INTEGER PRIMARY KEY,
-    stato TEXT NOT NULL,
-    avvio_utc TEXT NOT NULL,
-    termine_utc TEXT,
-    inizio_log_utc TEXT NOT NULL,
-    fine_log_utc TEXT NOT NULL,
-    fattore_replay INTEGER NOT NULL,
-    velocita REAL NOT NULL
-);
-CREATE TABLE IF NOT EXISTS avanzamento (
-    run_id INTEGER NOT NULL REFERENCES esecuzioni_distribuite(run_id),
-    percorso TEXT NOT NULL,
-    posizione INTEGER NOT NULL,
-    PRIMARY KEY (run_id, percorso)
-);
-CREATE TABLE IF NOT EXISTS registro_eccezioni (
-    run_id INTEGER NOT NULL REFERENCES esecuzioni_distribuite(run_id),
-    posizione INTEGER NOT NULL,
-    evento TEXT NOT NULL,
-    ordine TEXT NOT NULL,
-    collo TEXT NOT NULL,
-    movimento TEXT NOT NULL CHECK (movimento IN ('apertura', 'chiusura')),
-    storico_utc TEXT NOT NULL,
-    emissione_ns INTEGER NOT NULL,
-    invio_utc TEXT NOT NULL,
-    scrittura_utc TEXT NOT NULL,
-    PRIMARY KEY (run_id, evento, ordine, collo, movimento)
-);
-CREATE TABLE IF NOT EXISTS finestre_micro_batch (
-    run_id INTEGER NOT NULL REFERENCES esecuzioni_distribuite(run_id),
-    chiusura_ns INTEGER NOT NULL,
-    posizione INTEGER NOT NULL,
-    eventi INTEGER NOT NULL,
-    ordini_aggiornati INTEGER NOT NULL,
-    scrittura_utc TEXT NOT NULL,
-    PRIMARY KEY (run_id, chiusura_ns)
-);
-CREATE TABLE IF NOT EXISTS eventi_micro_batch (
-    run_id INTEGER NOT NULL,
-    chiusura_ns INTEGER NOT NULL,
-    posizione INTEGER NOT NULL,
-    evento TEXT NOT NULL,
-    tipo TEXT NOT NULL,
-    storico_utc TEXT NOT NULL,
-    emissione_ns INTEGER NOT NULL,
-    FOREIGN KEY (run_id, chiusura_ns) REFERENCES finestre_micro_batch(run_id, chiusura_ns),
-    PRIMARY KEY (run_id, posizione),
-    UNIQUE (run_id, evento)
-);
-CREATE TABLE IF NOT EXISTS stato_micro_batch (
-    run_id INTEGER NOT NULL,
-    chiusura_ns INTEGER NOT NULL,
-    ordine TEXT NOT NULL,
-    previsti INTEGER NOT NULL,
-    consegnati INTEGER NOT NULL,
-    colli INTEGER NOT NULL,
-    prima TEXT NOT NULL,
-    completa TEXT NOT NULL,
-    tentativi INTEGER NOT NULL,
-    eccezioni INTEGER NOT NULL,
-    FOREIGN KEY (run_id, chiusura_ns) REFERENCES finestre_micro_batch(run_id, chiusura_ns),
-    PRIMARY KEY (run_id, chiusura_ns, ordine)
-);
-CREATE TABLE IF NOT EXISTS profili_broker (
-    run_id INTEGER PRIMARY KEY REFERENCES esecuzioni_distribuite(run_id),
-    riferimento_run_id INTEGER REFERENCES profili_broker(run_id),
-    servizio_min_ms INTEGER NOT NULL,
-    servizio_max_ms INTEGER NOT NULL,
-    seme INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS profili_riordino (
-    run_id INTEGER PRIMARY KEY REFERENCES profili_broker(run_id),
-    evento_trattenuto TEXT NOT NULL,
-    confine_ns INTEGER NOT NULL,
-    attesa_ms INTEGER NOT NULL CHECK (attesa_ms > 0)
-);
-CREATE TABLE IF NOT EXISTS profili_raffica (
-    run_id INTEGER PRIMARY KEY REFERENCES profili_broker(run_id),
-    chiusura_ns INTEGER NOT NULL,
-    numero_eventi INTEGER NOT NULL CHECK (numero_eventi > 1)
-);
-CREATE TABLE IF NOT EXISTS misure_latenza (
-    run_id INTEGER NOT NULL REFERENCES profili_broker(run_id),
-    percorso TEXT NOT NULL CHECK (percorso IN ('event-driven', 'micro-batch')),
-    posizione INTEGER NOT NULL,
-    evento TEXT,
-    chiusura_ns INTEGER NOT NULL,
-    pianificato_ns INTEGER NOT NULL,
-    invio_ns INTEGER NOT NULL,
-    ingresso_broker_ns INTEGER NOT NULL,
-    servizio_broker_ns INTEGER NOT NULL,
-    disponibile_broker_ns INTEGER NOT NULL,
-    ricezione_ns INTEGER NOT NULL,
-    pubblicazione_ns INTEGER,
-    PRIMARY KEY (run_id, percorso, posizione),
-    CHECK (pianificato_ns <= invio_ns
-           AND invio_ns <= ingresso_broker_ns
-           AND servizio_broker_ns >= 0
-           AND ingresso_broker_ns + servizio_broker_ns <= disponibile_broker_ns
-           AND disponibile_broker_ns <= ricezione_ns
-           AND (pubblicazione_ns IS NULL OR ricezione_ns <= pubblicazione_ns))
-);
-"""
 COLONNE_TRASPORTO = {
     "posizione_arrivo": "INTEGER",
     "ritardo_trasporto_ns": """INTEGER NOT NULL DEFAULT 0
@@ -147,23 +43,6 @@ COLONNE_TRASPORTO = {
         CHECK (ricezione_ns <= inizio_elaborazione_ns
                AND (pubblicazione_ns IS NULL OR inizio_elaborazione_ns <= pubblicazione_ns))""",
 }
-VISTA_LATENZE = """
-CREATE VIEW latenze_replay AS
-SELECT run_id, percorso, posizione, evento, chiusura_ns,
-       (invio_ns - pianificato_ns) / 1000000.0 AS ritardo_invio_ms,
-       (ingresso_broker_ns - invio_ns) / 1000000.0 AS invio_a_broker_ms,
-       (disponibile_broker_ns - ingresso_broker_ns - servizio_broker_ns - ritardo_trasporto_ns)
-           / 1000000.0 AS coda_broker_ms,
-       servizio_broker_ns / 1000000.0 AS servizio_broker_ms,
-       (ricezione_ns - disponibile_broker_ns) / 1000000.0 AS disponibile_a_ricezione_ms,
-       (pubblicazione_ns - ricezione_ns) / 1000000.0 AS ricezione_a_pubblicazione_ms,
-       (pubblicazione_ns - invio_ns) / 1000000.0 AS invio_a_pubblicazione_ms,
-       (pubblicazione_ns - pianificato_ns) / 1000000.0 AS pianificato_a_pubblicazione_ms,
-       posizione_arrivo,
-       ritardo_trasporto_ns / 1000000.0 AS ritardo_trasporto_ms,
-       (inizio_elaborazione_ns - ricezione_ns) / 1000000.0 AS attesa_elaborazione_ms
-FROM misure_latenza;
-"""
 
 
 def ora_log(istante_ns):
@@ -183,11 +62,10 @@ def apri_sorgente(database):
 
     try:
         import pyodbc
-        from importa_ocel import CONNESSIONE
     except ModuleNotFoundError as errore:
         raise RuntimeError("Installa le dipendenze con python -m pip install -r requirements.txt") from errore
     try:
-        with closing(pyodbc.connect(CONNESSIONE, readonly=True, timeout=8)) as db:
+        with closing(pyodbc.connect(OCEL_SOURCE, readonly=True, timeout=8)) as db:
             yield db
     except pyodbc.Error as errore:
         raise RuntimeError(f"Lettura di localhost/OCEL_SOURCE fallita: {errore}") from errore
@@ -417,7 +295,7 @@ def verifica(archivio, run_id, piano, aggiornamenti=0):
         raise ValueError("Il registro periodico o le posizioni dei consumer divergono dalla sorgente.")
 
     with closing(sqlite3.connect(":memory:")) as sql:
-        sql.executescript(SCHEMA_RIFERIMENTO)
+        sql.executescript((SQLITE / "verifica_replay.sql").read_text(encoding="utf-8"))
         sql.executemany("INSERT INTO archivio VALUES (?, ?, ?, ?, ?, ?)", (
             (i, e.id, e.tipo, e.storico.isoformat(), e.oggetto, json.dumps(e.articoli))
             for i, (_, e) in enumerate(piano, 1)
@@ -429,10 +307,10 @@ def verifica(archivio, run_id, piano, aggiornamenti=0):
                 SELECT ordine, previsti, consegnati, colli, prima, completa, tentativi, eccezioni
                 FROM stato_micro_batch WHERE run_id = ? AND chiusura_ns = ?
             """, (run_id, chiusura))})
-            if stati != normalizza_stati(sql.execute(RIFERIMENTO_SQL)):
+            if stati != normalizza_stati(sql.execute("SELECT * FROM stati_attesi")):
                 raise ValueError(f"Gli stati al taglio {ora_log(chiusura)} divergono dal ricalcolo SQL.")
         in_finestra = {e.id for _, e in piano[dal:]}
-        attesi_movimenti = {r for r in sql.execute(REGISTRO_SQL) if r[0] in in_finestra}
+        attesi_movimenti = {r for r in sql.execute("SELECT * FROM movimenti_attesi") if r[0] in in_finestra}
     registro = set(archivio.execute("""
         SELECT evento, ordine, collo, movimento FROM registro_eccezioni WHERE run_id = ?
     """, (run_id,)))
@@ -462,7 +340,7 @@ def configura_archivio(db, percorso):
     if tabelle and tabelle.isdisjoint({"esecuzioni_distribuite", "esecuzioni_consuntivo"}):
         raise ValueError(f"L'archivio contiene tabelle estranee al progetto OCEL: {percorso}")
     with db:
-        db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
+        db.executescript("BEGIN IMMEDIATE;\n" + (SQLITE / "archivio_replay.sql").read_text(encoding="utf-8"))
         presenti = {riga[1] for riga in db.execute("PRAGMA table_info(misure_latenza)")}
         mancanti = COLONNE_TRASPORTO.keys() - presenti
         for nome, definizione in COLONNE_TRASPORTO.items():
@@ -471,7 +349,7 @@ def configura_archivio(db, percorso):
         if mancanti or not db.execute("SELECT 1 FROM sqlite_schema WHERE type = 'view' "
                                       "AND name = 'latenze_replay'").fetchone():
             db.execute("DROP VIEW IF EXISTS latenze_replay")
-            db.execute(VISTA_LATENZE)
+            db.execute((SQLITE / "latenze_replay.sql").read_text(encoding="utf-8"))
 
 
 def termina(processo):
@@ -487,7 +365,7 @@ def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, *, ritardo, raffic
     with ExitStack() as risorse:
         cartella_misure = Path(risorse.enter_context(TemporaryDirectory(prefix="ocel-misure-")))
         comando_broker = [
-            python, "-u", str(percorso.with_name("broker_ocel.py")), "--seme", str(args.seme),
+            python, "-u", str(percorso.parent / "ocel" / "broker.py"), "--seme", str(args.seme),
             "--servizio-ms", *map(str, servizio_ms),
         ]
         if args.raw:
@@ -640,7 +518,7 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
             """, misure)
         verifica(db, run_id, piano, sum(t >= INIZIO for t, _ in args.contesto.autonomi))
         if args.raw:
-            from raw_ocel import verifica_raw
+            from ocel.raw import verifica_raw
             verifica_raw(run_id, piano, args.contesto)
         if ritardo:
             verifica_riordino(db, run_id, ritardo)
@@ -715,6 +593,13 @@ def avvia(args):
             esegui(db, args, piano, SERVIZIO_BASE_MS, ritardo=ritardo)
 
 
+def numero_positivo(valore):
+    numero = float(valore)
+    if numero <= 0 or not math.isfinite(numero):
+        raise argparse.ArgumentTypeError("specificare un numero finito maggiore di zero")
+    return numero
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", type=Path,
@@ -743,7 +628,7 @@ def main():
         elif args.ruolo == "produttore":
             produci(args)
         elif args.ruolo == RAW:
-            from raw_ocel import consuma
+            from ocel.raw import consuma
             consuma(args.broker, args.run_id, DURATA_NS)
         else:
             consuma = consuma_eventi if args.ruolo == EVENT_DRIVEN else consuma_finestre

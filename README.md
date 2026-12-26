@@ -5,49 +5,30 @@ mostra quando diventano visibili le eccezioni di consegna e gli aggiornamenti
 degli ordini multi-collo. Il consuntivo ricostruisce gli stati degli ordini
 a partire dallo storico e li rende disponibili per i report.
 
-## Dataset
-
 L'esperimento usa il dataset simulato Order Management OCEL 2.0, versione v3,
 di Benedikt Knopp e Wil M. P. van der Aalst. La sorgente è letta in sola lettura.
 [Dataset su Zenodo](https://doi.org/10.5281/zenodo.18373906)
 
 ## Avvio rapido su Windows
 
-1. Apri PowerShell nella cartella del repository. Crea l'ambiente con Python 3.14
-   e la cartella per il file OCEL.
-
-   ```powershell
-   python -m venv .venv
-   New-Item -ItemType Directory -Force data
-   ```
-
-2. Salva il file SQLite della versione v3 in `data/order-management.sqlite`.
-3. Al primo avvio, segui la procedura di [importazione in SQL Server](#importazione-della-sorgente-in-sql-server).
-4. Avvia il replay con acquisizione continua in SQL Server.
-
-   ```powershell
-   .\.venv\Scripts\python.exe .\replay_distribuito.py --raw
-   ```
-
-Il produttore legge da `OCEL_SOURCE` e invia gli eventi al broker HTTP.
-Tre consumer indipendenti gestiscono le eccezioni, aggiornano gli ordini
-a fine finestra e alimentano le cinque tabelle di `LOGISTICS_DWH.raw`.
-La [guida al RAW](docs/modello-raw.md) contiene i controlli in SSMS.
-
-## Importazione della sorgente in SQL Server
-
-Per preparare la sorgente SQL Server, completa i primi due passaggi dell'avvio rapido.
 La configurazione provata su Windows usa SQL Server 2025 Standard Developer
 su localhost, autenticazione Windows e Microsoft ODBC Driver 18 for SQL Server.
 
-1. In SSMS esegui [crea_database.sql](sql/crea_database.sql). Verifica che
-   OCEL_SOURCE e LOGISTICS_DWH risultino entrambi ONLINE.
-2. Nella radice del repository esegui in PowerShell
+Dalla radice del repository prepara l'ambiente Python 3.14.
 
-   ~~~powershell
-   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-   .\.venv\Scripts\python.exe .\importa_ocel.py
-   ~~~
+~~~powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+New-Item -ItemType Directory -Force data
+~~~
+
+Salva il file SQLite v3 in `data/order-management.sqlite`. In SSMS esegui
+[crea_database.sql](sql/crea_database.sql) per creare `OCEL_SOURCE` e `LOGISTICS_DWH`.
+Poi importa il dataset con il comando seguente.
+
+~~~powershell
+.\.venv\Scripts\python.exe .\importa_ocel.py
+~~~
 
 La prima importazione richiede lo schema dbo vuoto in OCEL_SOURCE.
 Lo script conserva gli offset dei timestamp e confronta tutte le righe con
@@ -55,28 +36,16 @@ SQLite prima di confermare la transazione. Una nuova esecuzione verifica
 la copia esistente. LOGISTICS_DWH ospita il RAW del replay.
 
 Il dataset v3 contiene 23 tabelle e 258.171 righe complessive, con
-21.008 eventi di 11 tipi e 2.000 ordini. Per controllare i conteggi in SSMS
-esegui la query seguente.
+21.008 eventi di 11 tipi e 2.000 ordini.
 
-~~~sql
-SELECT ocel_type, COUNT(*) AS numero_eventi
-FROM OCEL_SOURCE.dbo.[event]
-GROUP BY ocel_type
-ORDER BY numero_eventi DESC;
+## Replay distribuito
+
+~~~powershell
+.\.venv\Scripts\python.exe .\replay_distribuito.py --raw
 ~~~
 
-## Replay con broker e processi separati
-
-Per ripetere una prova sulla sorgente SQLite originale aggiungi
-`--database data/order-management.sqlite` al comando di avvio.
-La sorgente predefinita è SQL Server anche per le prove di latenza, raffica e
-riordino. In questa fase l'archivio dei risultati e il consuntivo usano SQLite.
-
-Per eseguire solo il confronto tra event-driven e micro-batch ometti `--raw`.
-
-Il riproduttore invia il tratto del 20 febbraio 2024 dalle 15:00 alle 17:00 UTC
-ai consumer attraverso il broker. A 60×, con la velocità di
-visualizzazione predefinita, ogni ora del log dura 30 secondi sul PC.
+Il produttore legge da `OCEL_SOURCE` e invia gli eventi al broker HTTP.
+I tre consumer lavorano in processi separati.
 
 | Percorso | Quando pubblica | Destinazione |
 | --- | --- | --- |
@@ -84,22 +53,25 @@ visualizzazione predefinita, ogni ora del log dura 30 secondi sul PC.
 | Event-driven | All'apertura o chiusura di un'eccezione | SQLite, `registro_eccezioni` |
 | Micro-batch | Alla chiusura di ogni finestra completa | SQLite, `eventi_micro_batch` e `stato_micro_batch` |
 
+Il riproduttore invia il tratto del 20 febbraio 2024 dalle 15:00 alle 17:00 UTC
+ai consumer attraverso il broker. A 60×, con la velocità di
+visualizzazione predefinita, ogni ora del log dura 30 secondi sul PC.
+
 La prova segue l'ordine `o-991728`. Si parte da 1/2 articoli consegnati.
 L'event-driven registra l'apertura e la chiusura dell'eccezione di consegna.
 Il primo lotto pubblica 13 eventi e aggiorna l'ordine a 2/2. Il secondo
 lotto pubblica altri 7 eventi.
 
-| Opzione di avvio | Cosa mostra |
-| --- | --- |
-| Comando base | Due finestre e aggiornamento dell'ordine in circa un minuto |
-| `--confronta-latenza` | Confronto tra il profilo base e una coda FIFO a servizio simulato |
-| `--confronta-raffica` | Confronto tra invii distribuiti e dieci eventi inviati insieme allo stesso broker FIFO |
-| `--fuori-ordine` | Elaborazione e pubblicazione quando il tentativo fallito arriva in ritardo |
+Alle 17:00 UTC il replay verifica 1.807 stati finali e 8 movimenti
+di eccezione relativi a quattro ordini sullo stesso collo. I lotti
+contengono 20 eventi. Con `--raw`, includendo i 18.789 eventi precaricati,
+il controllo confronta 18.809 eventi, 9.826 oggetti, 131.672 associazioni
+evento-oggetto, 16.897 attributi e 25.492 relazioni tra oggetti.
 
-In DBeaver apri `output_demo_sqlite/replay_distribuito.sqlite`. Lo stesso
-archivio accoglie il replay con un `run_id` per prova e il consuntivo con un
-`id_consuntivo` per calcolo.
-[Guida al replay distribuito e query DBeaver](docs/replay-distribuito.md)
+Per ripetere la prova sul file originale aggiungi `--database data/order-management.sqlite`.
+Ometti `--raw` per escludere la scrittura in SQL Server.
+La [guida al replay](docs/replay-distribuito.md) descrive le prove di latenza,
+raffica e riordino. La [guida al RAW](docs/modello-raw.md) riporta i controlli in SSMS.
 
 ## Consuntivo ordini
 
@@ -112,15 +84,18 @@ alla consegna completa.
 .\.venv\Scripts\python.exe .\consuntivo_ocel.py
 ```
 
-Il comando usa l'intero log. Aggiungi `--fino-a 2024-02-20T16:00:00Z` per
+Il comando legge l'intero file SQLite originale. Aggiungi `--fino-a 2024-02-20T16:00:00Z` per
 ricostruire lo stato prima delle 16:00 UTC e confrontarlo con il micro-batch.
 Puoi avviare il consuntivo a replay fermo.
 [Guida al consuntivo e query DBeaver](docs/consuntivo.md)
 
-## Verifica della prova
+In DBeaver apri `output_demo_sqlite/replay_distribuito.sqlite`. Lo stesso
+archivio accoglie il replay con un `run_id` per prova e il consuntivo con un
+`id_consuntivo` per calcolo.
 
-Alle 17:00 UTC il replay verifica 1.807 stati finali e 8 movimenti
-di eccezione relativi a quattro ordini sullo stesso collo. I lotti
-contengono 20 eventi. Con `--raw`, includendo i 18.789 eventi precaricati,
-il controllo confronta 18.809 eventi, 9.826 oggetti, 131.672 associazioni
-evento-oggetto, 16.897 attributi e 25.492 relazioni tra oggetti.
+## Struttura del codice
+
+I tre script in radice sono i comandi da avviare. In [ocel](ocel/) si trovano
+il broker, il motore che aggiorna gli ordini, la ricostruzione dei legami tra
+oggetti e la scrittura RAW. Gli script per SQL Server sono in [sql](sql/).
+Le query per l'archivio locale e i controlli sono in [sql/sqlite](sql/sqlite/).

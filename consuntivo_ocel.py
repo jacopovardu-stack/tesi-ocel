@@ -7,10 +7,11 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ocel import ARCHIVIO, SQL
+
 
 DATABASE = Path("data/order-management.sqlite")
-ARCHIVIO = Path("output_demo_sqlite/replay_distribuito.sqlite")
-QUERY = Path(__file__).resolve().parent / "sql" / "consuntivo_ordini.sql"
+QUERY = SQL / "sqlite" / "consuntivo_ordini.sql"
 SCHEMA = (
     """
     CREATE TABLE IF NOT EXISTS esecuzioni_consuntivo (

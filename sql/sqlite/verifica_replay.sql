@@ -1,9 +1,27 @@
-"""Query e viste SQLite per il confronto con il riferimento OCEL."""
+-- Il taglio limita il ricalcolo agli eventi visibili a ogni chiusura.
+CREATE TABLE archivio (
+    posizione INTEGER PRIMARY KEY, evento TEXT, tipo TEXT, storico TEXT,
+    oggetto TEXT, articoli TEXT
+);
+CREATE TABLE taglio (posizione INTEGER NOT NULL);
+INSERT INTO taglio VALUES (0);
+CREATE VIEW visibili AS
+    SELECT * FROM archivio WHERE posizione <= (SELECT posizione FROM taglio);
+CREATE VIEW object_object AS
+    SELECT DISTINCT v.oggetto AS ocel_source_id, a.value AS ocel_target_id,
+           CASE v.tipo WHEN 'place order' THEN 'comprises' ELSE 'contains' END AS ocel_qualifier
+    FROM visibili v, json_each(v.articoli) a
+    WHERE v.tipo IN ('place order', 'create package');
+CREATE VIEW event_object AS
+    SELECT evento AS ocel_event_id, oggetto AS ocel_object_id, 'shipped package' AS ocel_qualifier
+    FROM visibili WHERE tipo IN ('failed delivery', 'package delivered');
+CREATE VIEW event_packagedelivered AS
+    SELECT evento AS ocel_id, storico AS ocel_time FROM visibili WHERE tipo = 'package delivered';
+CREATE VIEW event_faileddelivery AS
+    SELECT evento AS ocel_id, storico AS ocel_time FROM visibili WHERE tipo = 'failed delivery';
 
-
-# Riferimento a consuntivo. Usa le relazioni statiche OCEL: il replay ricava
-# invece gli articoli e le associazioni dai singoli eventi man mano che arrivano.
-RIFERIMENTO_SQL = """
+-- Ricostruzione indipendente dello stato di ciascun ordine.
+CREATE VIEW stati_attesi AS
 WITH consegne AS (
     SELECT r.ocel_object_id AS collo, MIN(e.ocel_time) AS prima_consegna
     FROM event_packagedelivered e
@@ -47,13 +65,10 @@ SELECT a.ordine, COUNT(*) AS previsti, COUNT(a.prima_consegna) AS consegnati,
 FROM articoli a
 LEFT JOIN eccezioni_per_ordine f ON f.ordine = a.ordine
 GROUP BY a.ordine, f.tentativi, f.eccezioni
-ORDER BY a.ordine
-"""
+ORDER BY a.ordine;
 
-
-# Le relazioni statiche OCEL collegano colli e ordini. La sequenza SQL apre
-# un'eccezione al primo fallimento della serie e la chiude alla consegna.
-REGISTRO_SQL = """
+-- Prima apertura della serie di fallimenti e successiva chiusura.
+CREATE VIEW movimenti_attesi AS
 WITH esiti AS (
     SELECT ocel_id AS evento, ocel_time AS storico, 'apertura' AS movimento
     FROM event_faileddelivery
@@ -75,30 +90,4 @@ WITH esiti AS (
 SELECT s.evento, c.ordine, s.collo, s.movimento
 FROM sequenza s JOIN colli_ordini c ON c.collo = s.collo
 WHERE (s.movimento = 'apertura' AND s.precedente IS NOT 'apertura')
-   OR (s.movimento = 'chiusura' AND s.precedente = 'apertura')
-"""
-
-# Le query di riferimento operano sul prefisso acquisito senza leggere le
-# transizioni del motore. I legami diventano disponibili agli eventi che li creano.
-SCHEMA_RIFERIMENTO = """
-CREATE TABLE archivio (
-    posizione INTEGER PRIMARY KEY, evento TEXT, tipo TEXT, storico TEXT,
-    oggetto TEXT, articoli TEXT
-);
-CREATE TABLE taglio (posizione INTEGER NOT NULL);
-INSERT INTO taglio VALUES (0);
-CREATE VIEW visibili AS
-    SELECT * FROM archivio WHERE posizione <= (SELECT posizione FROM taglio);
-CREATE VIEW object_object AS
-    SELECT DISTINCT v.oggetto AS ocel_source_id, a.value AS ocel_target_id,
-           CASE v.tipo WHEN 'place order' THEN 'comprises' ELSE 'contains' END AS ocel_qualifier
-    FROM visibili v, json_each(v.articoli) a
-    WHERE v.tipo IN ('place order', 'create package');
-CREATE VIEW event_object AS
-    SELECT evento AS ocel_event_id, oggetto AS ocel_object_id, 'shipped package' AS ocel_qualifier
-    FROM visibili WHERE tipo IN ('failed delivery', 'package delivered');
-CREATE VIEW event_packagedelivered AS
-    SELECT evento AS ocel_id, storico AS ocel_time FROM visibili WHERE tipo = 'package delivered';
-CREATE VIEW event_faileddelivery AS
-    SELECT evento AS ocel_id, storico AS ocel_time FROM visibili WHERE tipo = 'failed delivery';
-"""
+   OR (s.movimento = 'chiusura' AND s.precedente = 'apertura');

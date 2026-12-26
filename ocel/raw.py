@@ -4,19 +4,15 @@ import json
 from collections import defaultdict
 from contextlib import closing
 from itertools import batched
-from pathlib import Path
 
 import pyodbc
 
-from broker_ocel import RAW, richiesta
-from replay_ocel import utc
+from . import LOGISTICS_DWH, SQL
+from .broker import RAW, richiesta
+from .motore import utc
 
 
-CONNESSIONE = (
-    "DRIVER={ODBC Driver 18 for SQL Server};SERVER=localhost;DATABASE=LOGISTICS_DWH;"
-    "Trusted_Connection=yes;Encrypt=yes;TrustServerCertificate=yes;"
-)
-SCHEMA = Path(__file__).parent / "sql" / "crea_raw.sql"
+SCHEMA = SQL / "crea_raw.sql"
 
 EVENTI = """
 INSERT INTO raw.eventi (run_id, event_id, event_type, event_time, emission_time, broker_position)
@@ -151,7 +147,7 @@ def registra(db, run_id, messaggi, eventi, oggetti, attributi, coppie):
 
 
 def consuma(indirizzo, run_id, fine):
-    with closing(pyodbc.connect(CONNESSIONE, timeout=8, autocommit=False)) as db:
+    with closing(pyodbc.connect(LOGISTICS_DWH, timeout=8, autocommit=False)) as db:
         with db:
             db.execute(SCHEMA.read_text(encoding="utf-8"))
             stato = leggi_raw(db, run_id)
@@ -175,7 +171,7 @@ def consuma(indirizzo, run_id, fine):
 
 
 def verifica_raw(run_id, piano, contesto):
-    with closing(pyodbc.connect(CONNESSIONE, readonly=True, timeout=8)) as db:
+    with closing(pyodbc.connect(LOGISTICS_DWH, readonly=True, timeout=8)) as db:
         eventi, oggetti, attributi, coppie = leggi_raw(db, run_id)
     attesi = {e.id: (e.tipo, e.storico, e.relazioni) for _, e in piano}
     tipi = {oid: tipo for _, e in piano for oid, tipo, _ in e.relazioni}

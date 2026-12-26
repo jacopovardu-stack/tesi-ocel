@@ -7,16 +7,12 @@ from collections import Counter
 from contextlib import closing
 from datetime import datetime
 from itertools import batched
-from pathlib import Path
 
 import pyodbc
 
+from ocel import DATASET, OCEL_SOURCE
 
-SORGENTE = Path(__file__).resolve().parent / "data" / "order-management.sqlite"
-CONNESSIONE = (
-    "DRIVER={ODBC Driver 18 for SQL Server};SERVER=localhost;DATABASE=OCEL_SOURCE;"
-    "Trusted_Connection=yes;Encrypt=yes;TrustServerCertificate=yes;"
-)
+
 TIPI = {"TEXT": "nvarchar(128)", "REAL": "decimal(19,4)", "TIMESTAMP": "datetimeoffset(0)"}
 
 
@@ -133,10 +129,10 @@ def importa(db, cursore, tabelle):
 
 
 def main():
-    with closing(sqlite3.connect(SORGENTE.as_uri() + "?mode=ro", uri=True)) as db:
+    with closing(sqlite3.connect(DATASET.as_uri() + "?mode=ro", uri=True)) as db:
         db.execute("BEGIN")
         tabelle = controlla_sorgente(db)
-        with closing(pyodbc.connect(CONNESSIONE, timeout=8, autocommit=False)) as sql:
+        with closing(pyodbc.connect(OCEL_SOURCE, timeout=8, autocommit=False)) as sql:
             with sql:
                 totale = importa(db, sql.cursor(), tabelle)
     print(f"OCEL_SOURCE verificato: {len(tabelle)} tabelle, {totale} righe, 21008 eventi, 2000 ordini.")

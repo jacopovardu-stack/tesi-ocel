@@ -8,7 +8,7 @@ Il job Python apre il dataset OCEL in sola lettura. SQLite ricostruisce i
 legami tra ordini, articoli e colli dagli eventi osservati. La durata in
 secondi parte dall'inserimento dell'ordine e si ferma alla consegna
 dell'ultimo articolo. Se l'ordine è incompleto, la durata è `NULL`.
-[Query del consuntivo](../sql/consuntivo_ordini.sql)
+[Query del consuntivo](../sql/sqlite/consuntivo_ordini.sql)
 
 ## Esecuzione
 
