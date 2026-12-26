@@ -132,41 +132,53 @@ def unico(relazioni, ruolo, evento):
     return next(iter(valori))
 
 
+def leggi_eventi(db, *, sql_server=False):
+    schema = "dbo." if sql_server else ""
+    orario = "ocel_time"
+    if sql_server:
+        # pyodbc non legge direttamente datetimeoffset. Restituiamo ISO 8601 in UTC.
+        orario = "CONVERT(varchar(19), CAST(SWITCHOFFSET(ocel_time, '+00:00') AS datetime2(0)), 126) + 'Z'"
+    relazioni = defaultdict(lambda: defaultdict(set))
+    for evento, ruolo, oggetto in db.execute(f"""
+        SELECT r.ocel_event_id, r.ocel_qualifier, r.ocel_object_id
+        FROM {schema}[event_object] r JOIN {schema}[event] e ON e.ocel_id = r.ocel_event_id
+        WHERE e.ocel_type IN ('place order', 'create package', 'failed delivery', 'package delivered')
+          AND r.ocel_qualifier IN ('order', 'item', 'creates', 'shipped package')
+    """):
+        relazioni[evento][ruolo].add(oggetto)
+
+    eventi = []
+    for tipo, tabella in db.execute(f"SELECT ocel_type, ocel_type_map FROM {schema}[event_map_type]").fetchall():
+        if not tabella.isascii() or not tabella.isalnum():
+            raise ValueError(f"Suffisso non valido nella mappa OCEL: {tabella}")
+        query = f"SELECT ocel_id, {orario} FROM {schema}[event_{tabella}]"
+        for evento, storico in db.execute(query):
+            oggetti = relazioni.get(evento, {})
+            ruolo = {
+                APERTURA: "order", CREAZIONE: "creates",
+                FALLIMENTO: "shipped package", CONSEGNA: "shipped package",
+            }.get(tipo)
+            oggetto = unico(oggetti, ruolo, evento) if ruolo else None
+            eventi.append(Evento(evento, tipo, utc(storico), tuple(sorted(oggetti.get("item", ()))), oggetto))
+
+    tipi_eventi = {evento.id: evento.tipo for evento in eventi}
+    registro = {eid: tipo for eid, tipo in db.execute(f"SELECT ocel_id, ocel_type FROM {schema}[event]")}
+    if len(tipi_eventi) != len(eventi) or tipi_eventi != registro:
+        raise ValueError("Gli eventi tipizzati e il registro event non coincidono.")
+    if not eventi:
+        raise ValueError("Il dataset non contiene eventi.")
+    eventi.sort(key=lambda e: (e.storico, PRIORITA.get(e.tipo, 2), e.id))
+    return eventi
+
+
 def carica(database):
     with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        relazioni = defaultdict(lambda: defaultdict(set))
-        for evento, ruolo, oggetto in db.execute("""
-            SELECT r.ocel_event_id, r.ocel_qualifier, r.ocel_object_id
-            FROM event_object r JOIN event e ON e.ocel_id = r.ocel_event_id
-            WHERE e.ocel_type IN ('place order', 'create package', 'failed delivery', 'package delivered')
-              AND r.ocel_qualifier IN ('order', 'item', 'creates', 'shipped package')
-        """):
-            relazioni[evento][ruolo].add(oggetto)
-
-        eventi = []
-        for tipo, tabella in db.execute("SELECT ocel_type, ocel_type_map FROM event_map_type"):
-            if not tabella.isascii() or not tabella.isalnum():
-                raise ValueError(f"Suffisso non valido nella mappa OCEL: {tabella}")
-            for evento, storico in db.execute(f'SELECT ocel_id, ocel_time FROM "event_{tabella}"'):
-                oggetti = relazioni.get(evento, {})
-                ruolo = {
-                    APERTURA: "order", CREAZIONE: "creates",
-                    FALLIMENTO: "shipped package", CONSEGNA: "shipped package",
-                }.get(tipo)
-                oggetto = unico(oggetti, ruolo, evento) if ruolo else None
-                eventi.append(Evento(evento, tipo, utc(storico), tuple(oggetti.get("item", ())), oggetto))
-
-        tipi_eventi = {evento.id: evento.tipo for evento in eventi}
-        if len(tipi_eventi) != len(eventi) or tipi_eventi != dict(db.execute("SELECT * FROM event")):
-            raise ValueError("Gli eventi tipizzati e il registro event non coincidono.")
+        eventi = leggi_eventi(db)
         riferimento = {
             ordine: (attesi, consegnati, colli, utc(prima), utc(completa), tentativi, eccezioni)
             for ordine, attesi, consegnati, colli, prima, completa, tentativi, eccezioni
             in db.execute(RIFERIMENTO_SQL)
         }
-    if not eventi:
-        raise ValueError("Il dataset non contiene eventi.")
-    eventi.sort(key=lambda e: (e.storico, PRIORITA.get(e.tipo, 2), e.id))
     return eventi, riferimento
 
 

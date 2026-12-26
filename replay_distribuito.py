@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 
 from broker_ocel import EVENT_DRIVEN, MICRO_BATCH, MS, RitardoTrasporto, richiesta
 from replay_ocel import (
-    NS, Evento, Motore, carica, movimenti_eccezioni, normalizza_stati, numero_positivo, utc, valori_stato,
+    NS, Evento, Motore, leggi_eventi, movimenti_eccezioni, normalizza_stati, numero_positivo, utc, valori_stato,
 )
 from riferimento_ocel import REGISTRO_SQL, RIFERIMENTO_SQL, SCHEMA_RIFERIMENTO
 
@@ -172,8 +172,25 @@ def ora_utc():
     return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
+def carica_sorgente(database):
+    if database is not None:
+        with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            return leggi_eventi(db)
+
+    try:
+        import pyodbc
+        from importa_ocel import CONNESSIONE
+    except ModuleNotFoundError as errore:
+        raise RuntimeError("Installa le dipendenze con python -m pip install -r requirements.txt") from errore
+    try:
+        with closing(pyodbc.connect(CONNESSIONE, readonly=True, timeout=8)) as db:
+            return leggi_eventi(db, sql_server=True)
+    except pyodbc.Error as errore:
+        raise RuntimeError(f"Lettura di localhost/OCEL_SOURCE fallita: {errore}") from errore
+
+
 def piano_log(database):
-    eventi, _ = carica(database)
+    eventi = carica_sorgente(database)
     fine = ora_log(DURATA_NS)
     un_microsecondo = timedelta(microseconds=1)
     return [
@@ -460,7 +477,7 @@ def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, *, ritardo, raffic
             raise RuntimeError("Il broker non ha comunicato il proprio indirizzo.")
         comando = [
             python, "-u", str(percorso), "--broker", indirizzo, "--run-id", str(run_id),
-            "--database", str(args.database), "--archivio", str(args.archivio),
+            "--archivio", str(args.archivio),
             "--velocita", str(args.velocita),
         ]
         file_misure = {ruolo: cartella_misure / f"{ruolo}.json" for ruolo in (EVENT_DRIVEN, MICRO_BATCH)}
@@ -469,7 +486,11 @@ def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, *, ritardo, raffic
             processo = subprocess.Popen([*comando, "--ruolo", ruolo, "--file-misure", str(file)])
             risorse.callback(termina, processo)
             processi[ruolo] = processo
-        comando_produttore = [*comando, "--ruolo", "produttore"]
+        # Il produttore usa il driver ODBC installato nell'ambiente del chiamante.
+        comando_produttore = [sys.executable, "-u", str(percorso), "--ruolo", "produttore",
+                              "--broker", indirizzo, "--velocita", str(args.velocita)]
+        if args.database is not None:
+            comando_produttore.extend(["--database", str(args.database)])
         if raffica:
             comando_produttore.append("--invia-raffica")
         prod = subprocess.Popen(comando_produttore)
@@ -626,10 +647,12 @@ def stampa_confronto(db, prove):
 
 
 def avvia(args):
-    args.database = args.database.resolve(strict=True)
     args.archivio = args.archivio.resolve()
-    if args.archivio == args.database or (args.archivio.exists() and args.database.samefile(args.archivio)):
-        raise ValueError("Il database OCEL e l'archivio operativo devono essere distinti.")
+    if args.database is not None:
+        args.database = args.database.resolve(strict=True)
+        if args.archivio == args.database or (args.archivio.exists() and args.database.samefile(args.archivio)):
+            raise ValueError("Il database OCEL e l'archivio operativo devono essere distinti.")
+    print(f"Sorgente: {args.database or 'SQL Server localhost/OCEL_SOURCE'}", flush=True)
     piano = piano_log(args.database)
     if args.confronta_raffica and sum(0 <= t < FINESTRA_NS for t, _ in piano) < EVENTI_RAFFICA:
         raise ValueError(f"La prima finestra deve contenere almeno {EVENTI_RAFFICA} eventi per la prova.")
@@ -657,7 +680,8 @@ def avvia(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--database", type=Path, default=Path("data/order-management.sqlite"))
+    parser.add_argument("--database", type=Path,
+                        help="File SQLite per il confronto locale. Di default legge SQL Server OCEL_SOURCE.")
     parser.add_argument("--archivio", type=Path, default=ARCHIVIO, help="Archivio SQLite riutilizzato fra le prove.")
     parser.add_argument("--velocita", type=numero_positivo, default=2.0,
                         help="Moltiplicatore delle attese del replay (default 2).")

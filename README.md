@@ -22,21 +22,21 @@ di Benedikt Knopp e Wil M. P. van der Aalst. La sorgente è letta in sola lettur
    ```
 
 2. Salva il file SQLite della versione v3 in `data/order-management.sqlite`.
-3. Avvia il replay distribuito.
+3. Al primo avvio, segui la procedura di [importazione in SQL Server](#importazione-della-sorgente-in-sql-server).
+4. Avvia il replay distribuito.
 
    ```powershell
    .\.venv\Scripts\python.exe .\replay_distribuito.py
    ```
 
-Lo script usa la libreria standard di Python. Il riproduttore, il broker HTTP
+Il replay distribuito legge da OCEL_SOURCE con pyodbc. Il riproduttore, il broker HTTP
 e i due consumer girano come processi separati sullo stesso PC. I moduli
 usati dal replay sono `replay_distribuito.py`, `broker_ocel.py`,
 `replay_ocel.py` e `riferimento_ocel.py`.
 
 ## Importazione della sorgente in SQL Server
 
-Il replay e il consuntivo attuali usano ancora SQLite. Per preparare la
-sorgente SQL Server, completa i primi due passaggi dell'avvio rapido.
+Per preparare la sorgente SQL Server, completa i primi due passaggi dell'avvio rapido.
 La configurazione provata su Windows usa SQL Server 2025 Standard Developer
 su localhost, autenticazione Windows e Microsoft ODBC Driver 18 for SQL Server.
 
@@ -66,6 +66,11 @@ ORDER BY numero_eventi DESC;
 ~~~
 
 ## Replay con broker e processi separati
+
+Per ripetere una prova sulla sorgente SQLite originale aggiungi
+`--database data/order-management.sqlite` al comando di avvio.
+La sorgente predefinita è SQL Server anche per le prove di latenza, raffica e
+riordino. In questa fase l'archivio dei risultati e il consuntivo usano SQLite.
 
 Il riproduttore invia il tratto del 20 febbraio 2024 dalle 15:00 alle 17:00 UTC
 a entrambi i percorsi attraverso il broker. A 60×, con la velocità di

@@ -7,7 +7,10 @@ Esegui il comando dal terminale di VS Code aperto nella cartella della repositor
 .\.venv\Scripts\python.exe .\replay_distribuito.py
 ```
 
-Il terminale mostra l'indirizzo del broker e i PID dei quattro processi.
+Il terminale indica la sorgente, l'indirizzo del broker e i PID dei quattro processi.
+Il replay legge le tabelle di `localhost/OCEL_SOURCE` in sola lettura con
+autenticazione Windows. Se la connessione fallisce, la prova si interrompe.
+Per usare esplicitamente il file originale aggiungi `--database data/order-management.sqlite`.
 Il produttore legge il dataset OCEL in sola lettura e precarica sul broker
 gli eventi precedenti alle 15:00 UTC del 20 febbraio 2024. I due consumer
 ricostruiscono ciascuno il proprio stato dal prefisso, poi inizia il replay
