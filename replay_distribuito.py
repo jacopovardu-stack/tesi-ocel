@@ -47,12 +47,7 @@ def ora_utc():
 
 
 @contextmanager
-def apri_sorgente(database):
-    if database is not None:
-        with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-            yield db
-        return
-
+def apri_sorgente():
     try:
         with closing(pyodbc.connect(OCEL_SOURCE, readonly=True, timeout=8)) as db:
             yield db
@@ -60,12 +55,12 @@ def apri_sorgente(database):
         raise RuntimeError(f"Lettura di localhost/OCEL_SOURCE fallita: {errore}") from errore
 
 
-def prepara_replay(database, raw):
+def prepara_replay(raw):
     fine = ora_log(DURATA_NS)
-    with apri_sorgente(database) as db:
-        eventi = leggi_eventi(db, sql_server=database is None)
+    with apri_sorgente() as db:
+        eventi = leggi_eventi(db)
         piano = [(tempo_replay(e.storico), e) for e in eventi if e.storico < fine]
-        contesto = carica_contesto(db, piano, fine, sql_server=database is None) if raw else Contesto()
+        contesto = carica_contesto(db, piano, fine) if raw else Contesto()
     return piano, contesto
 
 
@@ -107,7 +102,7 @@ def invia_al_broker(indirizzo, invii):
 
 
 def produci(args):
-    piano, contesto = prepara_replay(args.database, args.raw)
+    piano, contesto = prepara_replay(args.raw)
     storico = [codifica(tempo, evento, contesto) for tempo, evento in piano if tempo < 0]
     arrivi = deque((tempo, evento) for tempo, evento in piano if tempo >= 0)
     for blocco in batched(storico, 500):
@@ -391,8 +386,6 @@ def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, *, ritardo, raffic
         # Il produttore usa il driver ODBC installato nell'ambiente del chiamante.
         comando_produttore = [sys.executable, "-u", str(percorso), "--ruolo", "produttore",
                               "--broker", indirizzo, "--velocita", str(args.velocita)]
-        if args.database is not None:
-            comando_produttore.extend(["--database", str(args.database)])
         if args.raw:
             comando_produttore.append("--raw")
         if raffica:
@@ -557,10 +550,8 @@ def stampa_confronto(db, prove):
 
 
 def avvia(args):
-    if args.database is not None:
-        args.database = args.database.resolve(strict=True)
-    print(f"Sorgente: {args.database or 'SQL Server localhost/OCEL_SOURCE'}", flush=True)
-    piano, args.contesto = prepara_replay(args.database, args.raw)
+    print("Sorgente: SQL Server localhost/OCEL_SOURCE", flush=True)
+    piano, args.contesto = prepara_replay(args.raw)
     if args.confronta_raffica and sum(0 <= t < FINESTRA_NS for t, _ in piano) < EVENTI_RAFFICA:
         raise ValueError(f"La prima finestra deve contenere almeno {EVENTI_RAFFICA} eventi per la prova.")
     ritardo = RITARDO_DEMO if args.fuori_ordine else None
@@ -594,8 +585,6 @@ def numero_positivo(valore):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--database", type=Path,
-                        help="File SQLite per il confronto locale. Di default legge SQL Server OCEL_SOURCE.")
     parser.add_argument("--velocita", type=numero_positivo, default=2.0,
                         help="Moltiplicatore delle attese del replay (default 2).")
     scenari = parser.add_mutually_exclusive_group()

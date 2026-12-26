@@ -26,8 +26,7 @@ class Contesto:
     autonomi: list = field(default_factory=list)
 
 
-def carica_contesto(db, piano, fine, *, sql_server):
-    schema = "dbo." if sql_server else ""
+def carica_contesto(db, piano, fine):
     contesto = Contesto()
     prima = {}
     per_ruolo = defaultdict(set)
@@ -37,7 +36,7 @@ def carica_contesto(db, piano, fine, *, sql_server):
             per_ruolo[evento.tipo, oid, ruolo].add(indice)
 
     for origine, destinazione, qualifica in db.execute(
-        f"SELECT ocel_source_id, ocel_target_id, ocel_qualifier FROM {schema}[object_object]"
+        "SELECT ocel_source_id, ocel_target_id, ocel_qualifier FROM dbo.[object_object]"
     ):
         if qualifica in ("primarySalesRep", "secondarySalesRep"):
             continue
@@ -47,10 +46,8 @@ def carica_contesto(db, piano, fine, *, sql_server):
             evento = piano[min(comuni)][1]
             contesto.legami[evento.id].append((origine, destinazione, qualifica))
 
-    tempo = "ocel_time"
-    if sql_server:
-        tempo = ("CONVERT(varchar(19), CAST(ocel_time AS datetime2(0)), 126)"
-                 " + DATENAME(TZOFFSET, ocel_time)")
+    tempo = ("CONVERT(varchar(19), CAST(ocel_time AS datetime2(0)), 126)"
+             " + DATENAME(TZOFFSET, ocel_time)")
     for tabella, campi in (
         ("orders", ("price",)), ("items", ("price", "weight")),
         ("packages", ("weight",)), ("products", ("price", "weight")),
@@ -58,7 +55,7 @@ def carica_contesto(db, piano, fine, *, sql_server):
     ):
         query = f"""
             SELECT ocel_id, {tempo}, ocel_changed_field, {', '.join(campi)}
-            FROM {schema}[object_{tabella}] WHERE ocel_changed_field IS NOT NULL
+            FROM dbo.[object_{tabella}] WHERE ocel_changed_field IS NOT NULL
         """
         for oid, data, campo, *valori in db.execute(query):
             istante = utc(data)

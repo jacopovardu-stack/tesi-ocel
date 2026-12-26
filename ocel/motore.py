@@ -109,28 +109,25 @@ def unico(relazioni, ruolo, evento):
     return next(iter(valori))
 
 
-def leggi_eventi(db, *, sql_server=False):
-    schema = "dbo." if sql_server else ""
-    orario = "ocel_time"
-    if sql_server:
-        # pyodbc non legge direttamente datetimeoffset. Restituiamo ISO 8601 in UTC.
-        orario = "CONVERT(varchar(19), CAST(SWITCHOFFSET(ocel_time, '+00:00') AS datetime2(0)), 126) + 'Z'"
+def leggi_eventi(db):
+    # pyodbc non legge direttamente datetimeoffset. Restituiamo ISO 8601 in UTC.
+    orario = "CONVERT(varchar(19), CAST(SWITCHOFFSET(ocel_time, '+00:00') AS datetime2(0)), 126) + 'Z'"
     relazioni = defaultdict(lambda: defaultdict(set))
     tipi_oggetto = dict((oid, tipo) for oid, tipo in db.execute(
-        f"SELECT ocel_id, ocel_type FROM {schema}[object]"
+        "SELECT ocel_id, ocel_type FROM dbo.[object]"
     ))
-    for evento, ruolo, oggetto in db.execute(f"""
-        SELECT ocel_event_id, ocel_qualifier, ocel_object_id FROM {schema}[event_object]
+    for evento, ruolo, oggetto in db.execute("""
+        SELECT ocel_event_id, ocel_qualifier, ocel_object_id FROM dbo.[event_object]
     """):
         if oggetto not in tipi_oggetto:
             raise ValueError(f"{evento}: oggetto sconosciuto {oggetto}")
         relazioni[evento][ruolo].add(oggetto)
 
     eventi = []
-    for tipo, tabella in db.execute(f"SELECT ocel_type, ocel_type_map FROM {schema}[event_map_type]").fetchall():
+    for tipo, tabella in db.execute("SELECT ocel_type, ocel_type_map FROM dbo.[event_map_type]").fetchall():
         if not tabella.isascii() or not tabella.isalnum():
             raise ValueError(f"Suffisso non valido nella mappa OCEL: {tabella}")
-        query = f"SELECT ocel_id, {orario} FROM {schema}[event_{tabella}]"
+        query = f"SELECT ocel_id, {orario} FROM dbo.[event_{tabella}]"
         for evento, storico in db.execute(query):
             oggetti = relazioni.get(evento, {})
             ruolo = {
@@ -146,7 +143,7 @@ def leggi_eventi(db, *, sql_server=False):
             eventi.append(Evento(evento, tipo, utc(storico), articoli, oggetto, legami))
 
     tipi_eventi = {evento.id: evento.tipo for evento in eventi}
-    registro = {eid: tipo for eid, tipo in db.execute(f"SELECT ocel_id, ocel_type FROM {schema}[event]")}
+    registro = {eid: tipo for eid, tipo in db.execute("SELECT ocel_id, ocel_type FROM dbo.[event]")}
     if len(tipi_eventi) != len(eventi) or tipi_eventi != registro:
         raise ValueError("Gli eventi tipizzati e il registro event non coincidono.")
     if not eventi:

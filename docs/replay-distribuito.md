@@ -11,7 +11,6 @@ Il terminale indica la sorgente, l'indirizzo del broker e i PID dei processi.
 Con `--raw` si aggiunge il [consumer RAW](modello-raw.md) per SQL Server.
 Il replay legge le tabelle di `localhost/OCEL_SOURCE` in sola lettura con
 autenticazione Windows. Se la connessione fallisce, la prova si interrompe.
-Per usare esplicitamente il file originale aggiungi `--database data/order-management.sqlite`.
 Il produttore legge il dataset OCEL in sola lettura e precarica sul broker
 gli eventi precedenti alle 15:00 UTC del 20 febbraio 2024. I due consumer
 ricostruiscono ciascuno il proprio stato dal prefisso, poi inizia il replay
@@ -63,8 +62,7 @@ aperte. In ciascuna prova sono stati riconciliati 20 eventi del tratto,
 Seleziona `LOGISTICS_DWH` ed esegui le query con **F5**. Il replay crea
 [lo schema e le tabelle](../sql/crea_replay.sql) al primo avvio. Il nuovo
 `run_id` supera il massimo presente nel registro delle esecuzioni e nel RAW.
-L'opzione `--database` cambia solo la sorgente. I risultati vanno sempre
-su SQL Server. Il controllo finale usa SQLite in memoria per il ricalcolo
+Il controllo finale usa SQLite in memoria per il ricalcolo
 indipendente, senza creare file.
 
 Durante il replay riesegui le query per osservare le transazioni confermate.

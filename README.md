@@ -68,7 +68,7 @@ contengono 20 eventi. Con `--raw`, includendo i 18.789 eventi precaricati,
 il controllo confronta 18.809 eventi, 9.826 oggetti, 131.672 associazioni
 evento-oggetto, 16.897 attributi e 25.492 relazioni tra oggetti.
 
-Per ripetere la prova sul file originale aggiungi `--database data/order-management.sqlite`.
+Il replay legge esclusivamente da `OCEL_SOURCE`. Il file originale serve per importare e verificare la sorgente.
 Ometti `--raw` per escludere solo il consumer RAW. Il replay richiede comunque SQL Server.
 La [guida al replay](docs/replay-distribuito.md) descrive le prove di latenza,
 raffica e riordino. La [guida al RAW](docs/modello-raw.md) riporta i controlli in SSMS.
@@ -94,8 +94,7 @@ Puoi avviare il consuntivo a replay fermo.
 
 In SSMS apri `LOGISTICS_DWH`. Gli schemi `raw` e `replay` condividono il
 `run_id`. Il consuntivo usa un proprio `id_consuntivo` nello schema `batch`.
-Le prove precedenti restano nel vecchio archivio SQLite locale. Il replay
-non lo aggiorna e non richiede più il parametro `--archivio`, ora rimosso.
+Le prove precedenti alla migrazione restano nell'archivio SQLite storico, esterno alla repository.
 
 ## Struttura del codice
 
