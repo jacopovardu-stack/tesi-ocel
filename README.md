@@ -84,14 +84,16 @@ alla consegna completa.
 .\.venv\Scripts\python.exe .\consuntivo_ocel.py
 ```
 
-Il comando legge l'intero file SQLite originale. Aggiungi `--fino-a 2024-02-20T16:00:00Z` per
+Il comando legge lo storico di `OCEL_SOURCE` e pubblica il risultato nello
+schema `batch` di `LOGISTICS_DWH`. Aggiungi `--fino-a 2024-02-20T16:00:00Z` per
 ricostruire lo stato prima delle 16:00 UTC e confrontarlo con il micro-batch.
 Puoi avviare il consuntivo a replay fermo.
-[Guida al consuntivo e query DBeaver](docs/consuntivo.md)
+[Guida al consuntivo e query SSMS](docs/consuntivo.md)
 
-In DBeaver apri `output_demo_sqlite/replay_distribuito.sqlite`. Lo stesso
-archivio accoglie il replay con un `run_id` per prova e il consuntivo con un
-`id_consuntivo` per calcolo.
+Il replay conserva le misure e i risultati event-driven e micro-batch in
+`output_demo_sqlite/replay_distribuito.sqlite`. Gli eventuali consuntivi
+precedenti restano nel file locale. Le nuove esecuzioni hanno una numerazione
+indipendente in SQL Server.
 
 ## Struttura del codice
 
