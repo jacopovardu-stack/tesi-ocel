@@ -22,7 +22,7 @@ def utc(istante):
 
 
 def iso(data):
-    return data.isoformat() if data is not None else ""
+    return data.isoformat() if data is not None else None
 
 
 def valori_stato(valori):

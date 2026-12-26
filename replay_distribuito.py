@@ -15,7 +15,9 @@ from itertools import batched
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from ocel import ARCHIVIO, OCEL_SOURCE, SQL
+import pyodbc
+
+from ocel import LOGISTICS_DWH, OCEL_SOURCE, SQL
 from ocel.broker import NS, EVENT_DRIVEN, MICRO_BATCH, MS, RAW, RitardoTrasporto, richiesta
 from ocel.contesto import Contesto, carica_contesto
 from ocel.motore import (
@@ -34,15 +36,6 @@ SERVIZIO_BASE_MS = (0, 0)
 SERVIZIO_CODA_MS = (350, 850)
 EVENTI_RAFFICA = 10
 RITARDO_DEMO = RitardoTrasporto("fail_p-660995_273", FINESTRA_NS, 2000)
-COLONNE_TRASPORTO = {
-    "posizione_arrivo": "INTEGER",
-    "ritardo_trasporto_ns": """INTEGER NOT NULL DEFAULT 0
-        CHECK (ritardo_trasporto_ns >= 0
-               AND ingresso_broker_ns + servizio_broker_ns + ritardo_trasporto_ns <= disponibile_broker_ns)""",
-    "inizio_elaborazione_ns": """INTEGER
-        CHECK (ricezione_ns <= inizio_elaborazione_ns
-               AND (pubblicazione_ns IS NULL OR inizio_elaborazione_ns <= pubblicazione_ns))""",
-}
 
 
 def ora_log(istante_ns):
@@ -60,10 +53,6 @@ def apri_sorgente(database):
             yield db
         return
 
-    try:
-        import pyodbc
-    except ModuleNotFoundError as errore:
-        raise RuntimeError("Installa le dipendenze con python -m pip install -r requirements.txt") from errore
     try:
         with closing(pyodbc.connect(OCEL_SOURCE, readonly=True, timeout=8)) as db:
             yield db
@@ -157,9 +146,8 @@ def produci(args):
 
 def avanza(db, run_id, percorso, posizione):
     db.execute("""
-        INSERT INTO avanzamento VALUES (?, ?, ?)
-        ON CONFLICT (run_id, percorso) DO UPDATE SET posizione = excluded.posizione
-    """, (run_id, percorso, posizione))
+        UPDATE replay.avanzamento SET posizione = ? WHERE run_id = ? AND percorso = ?
+    """, (posizione, run_id, percorso))
 
 
 def misura(run_id, percorso, messaggio, ricezione, pubblicazione, inizio_elaborazione=None):
@@ -213,7 +201,7 @@ def consuma_eventi(args, db):
         with db:
             if movimenti:
                 scrittura = ora_utc()
-                db.executemany("INSERT INTO registro_eccezioni VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (
+                db.cursor().executemany("INSERT INTO replay.registro_eccezioni VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (
                     (args.run_id, posizione, evento, ordine, collo, movimento, messaggio["storico_utc"],
                      emissione, messaggio["invio_utc"], scrittura)
                     for evento, ordine, collo, movimento, emissione in movimenti
@@ -251,14 +239,14 @@ def consuma_finestre(args, db):
                 stati[cambio.ordine] = valori_stato(cambio.stato.valori_riferimento())
         posizione = confine["posizione"]
         with db:
-            db.execute("INSERT INTO finestre_micro_batch VALUES (?, ?, ?, ?, ?, ?)", (
+            db.execute("INSERT INTO replay.finestre_micro_batch VALUES (?, ?, ?, ?, ?, ?)", (
                 args.run_id, chiusura, posizione, len(messaggi), len(stati), ora_utc(),
             ))
-            db.executemany("INSERT INTO stato_micro_batch VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (
+            db.cursor().executemany("INSERT INTO replay.stato_micro_batch VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (
                 (args.run_id, chiusura, ordine, *stato) for ordine, stato in stati.items()
             ))
             if chiusura:
-                db.executemany("INSERT INTO eventi_micro_batch VALUES (?, ?, ?, ?, ?, ?, ?)", (
+                db.cursor().executemany("INSERT INTO replay.eventi_micro_batch VALUES (?, ?, ?, ?, ?, ?, ?)", (
                     (args.run_id, chiusura, m["posizione"], m["evento"], m["tipo"], m["storico_utc"], m["emissione_ns"])
                     for m in messaggi
                 ))
@@ -286,12 +274,13 @@ def verifica(archivio, run_id, piano, aggiornamenti=0):
         for t, e in piano[dal:]
     ]
     acquisiti = archivio.execute("""
-        SELECT evento, tipo, storico_utc, emissione_ns, chiusura_ns
-        FROM eventi_micro_batch WHERE run_id = ? ORDER BY posizione
+        SELECT evento, tipo, CONVERT(varchar(19), storico_utc, 126) + DATENAME(TZOFFSET, storico_utc),
+               emissione_ns, chiusura_ns
+        FROM replay.eventi_micro_batch WHERE run_id = ? ORDER BY posizione
     """, (run_id,)).fetchall()
     posizione_finale = len(piano) + aggiornamenti + 1 + DURATA_NS // FINESTRA_NS
-    cursori = dict(archivio.execute("SELECT percorso, posizione FROM avanzamento WHERE run_id = ?", (run_id,)))
-    if acquisiti != attesi or cursori != {EVENT_DRIVEN: posizione_finale, MICRO_BATCH: posizione_finale}:
+    cursori = dict(archivio.execute("SELECT percorso, posizione FROM replay.avanzamento WHERE run_id = ?", (run_id,)))
+    if [tuple(r) for r in acquisiti] != attesi or cursori != {EVENT_DRIVEN: posizione_finale, MICRO_BATCH: posizione_finale}:
         raise ValueError("Il registro periodico o le posizioni dei consumer divergono dalla sorgente.")
 
     with closing(sqlite3.connect(":memory:")) as sql:
@@ -304,21 +293,24 @@ def verifica(archivio, run_id, piano, aggiornamenti=0):
         for chiusura in range(0, DURATA_NS + 1, FINESTRA_NS):
             sql.execute("UPDATE taglio SET posizione = ?", (bisect_left(tempi, chiusura),))
             stati.update({r[0]: r[1:] for r in archivio.execute("""
-                SELECT ordine, previsti, consegnati, colli, prima, completa, tentativi, eccezioni
-                FROM stato_micro_batch WHERE run_id = ? AND chiusura_ns = ?
+                SELECT ordine, previsti, consegnati, colli,
+                       CONVERT(varchar(19), prima, 126) + DATENAME(TZOFFSET, prima),
+                       CONVERT(varchar(19), completa, 126) + DATENAME(TZOFFSET, completa),
+                       tentativi, eccezioni
+                FROM replay.stato_micro_batch WHERE run_id = ? AND chiusura_ns = ?
             """, (run_id, chiusura))})
             if stati != normalizza_stati(sql.execute("SELECT * FROM stati_attesi")):
                 raise ValueError(f"Gli stati al taglio {ora_log(chiusura)} divergono dal ricalcolo SQL.")
         in_finestra = {e.id for _, e in piano[dal:]}
         attesi_movimenti = {r for r in sql.execute("SELECT * FROM movimenti_attesi") if r[0] in in_finestra}
-    registro = set(archivio.execute("""
-        SELECT evento, ordine, collo, movimento FROM registro_eccezioni WHERE run_id = ?
-    """, (run_id,)))
+    registro = {tuple(r) for r in archivio.execute("""
+        SELECT evento, ordine, collo, movimento FROM replay.registro_eccezioni WHERE run_id = ?
+    """, (run_id,))}
     if registro != attesi_movimenti:
         raise ValueError("I movimenti delle eccezioni divergono dal ricalcolo SQL.")
     misure = {r[0]: r[1:] for r in archivio.execute("""
         SELECT percorso, COUNT(evento), COUNT(*) - COUNT(evento), COUNT(pubblicazione_ns)
-        FROM misure_latenza WHERE run_id = ? GROUP BY percorso
+        FROM replay.misure_latenza WHERE run_id = ? GROUP BY percorso
     """, (run_id,))}
     eventi_avvisati = len({r[0] for r in registro})
     finestre = DURATA_NS // FINESTRA_NS
@@ -329,27 +321,28 @@ def verifica(archivio, run_id, piano, aggiornamenti=0):
           f"Riconciliati {len(acquisiti)} eventi dei lotti.")
 
 
-def apri_archivio(percorso):
-    db = sqlite3.connect(percorso, timeout=30)
-    db.execute("PRAGMA foreign_keys = ON")
-    return db
+def apri_archivio():
+    return pyodbc.connect(LOGISTICS_DWH, timeout=8, autocommit=False)
 
 
-def configura_archivio(db, percorso):
-    tabelle = {riga[0] for riga in db.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
-    if tabelle and tabelle.isdisjoint({"esecuzioni_distribuite", "esecuzioni_consuntivo"}):
-        raise ValueError(f"L'archivio contiene tabelle estranee al progetto OCEL: {percorso}")
-    with db:
-        db.executescript("BEGIN IMMEDIATE;\n" + (SQLITE / "archivio_replay.sql").read_text(encoding="utf-8"))
-        presenti = {riga[1] for riga in db.execute("PRAGMA table_info(misure_latenza)")}
-        mancanti = COLONNE_TRASPORTO.keys() - presenti
-        for nome, definizione in COLONNE_TRASPORTO.items():
-            if nome in mancanti:
-                db.execute(f"ALTER TABLE misure_latenza ADD COLUMN {nome} {definizione}")
-        if mancanti or not db.execute("SELECT 1 FROM sqlite_schema WHERE type = 'view' "
-                                      "AND name = 'latenze_replay'").fetchone():
-            db.execute("DROP VIEW IF EXISTS latenze_replay")
-            db.execute((SQLITE / "latenze_replay.sql").read_text(encoding="utf-8"))
+def prossimo_run(db):
+    # Il blocco resta fino al commit della nuova esecuzione. Il RAW preesistente
+    # ha identificativi assegnati dal precedente archivio locale.
+    ultimo = db.execute("""
+        SELECT COALESCE(MAX(run_id), 0) FROM replay.esecuzioni_distribuite WITH (UPDLOCK, HOLDLOCK)
+    """).fetchone()[0]
+    if db.execute("SELECT OBJECT_ID(N'raw.eventi', N'U')").fetchone()[0] is not None:
+        storico = db.execute("""
+            SELECT MAX(run_id) FROM (
+                SELECT MAX(run_id) AS run_id FROM raw.eventi
+                UNION ALL SELECT MAX(run_id) FROM raw.oggetti
+                UNION ALL SELECT MAX(run_id) FROM raw.eventi_oggetti
+                UNION ALL SELECT MAX(run_id) FROM raw.attributi_oggetti
+                UNION ALL SELECT MAX(run_id) FROM raw.relazioni_oggetti
+            ) AS acquisizioni
+        """).fetchone()[0]
+        ultimo = max(ultimo, storico or 0)
+    return ultimo + 1
 
 
 def termina(processo):
@@ -379,8 +372,7 @@ def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, *, ritardo, raffic
         if not indirizzo.startswith("http://127.0.0.1:"):
             raise RuntimeError("Il broker non ha comunicato il proprio indirizzo.")
         comando = [
-            python, "-u", str(percorso), "--broker", indirizzo, "--run-id", str(run_id),
-            "--archivio", str(args.archivio),
+            sys.executable, "-u", str(percorso), "--broker", indirizzo, "--run-id", str(run_id),
             "--velocita", str(args.velocita),
         ]
         file_misure = {ruolo: cartella_misure / f"{ruolo}.json" for ruolo in (EVENT_DRIVEN, MICRO_BATCH)}
@@ -433,11 +425,11 @@ def verifica_riordino(db, run_id, ritardo):
     eventi = {r[0]: r[1:] for r in db.execute("""
         SELECT evento, posizione, posizione_arrivo, disponibile_broker_ns, ricezione_ns,
                inizio_elaborazione_ns, pubblicazione_ns
-        FROM misure_latenza WHERE run_id = ? AND percorso = ? AND evento IN (?, ?)
+        FROM replay.misure_latenza WHERE run_id = ? AND percorso = ? AND evento IN (?, ?)
     """, (run_id, EVENT_DRIVEN, ritardo.evento, CONSEGNA_DEMO))}
     lotto = db.execute("""
         SELECT posizione, posizione_arrivo, pianificato_ns, ricezione_ns, pubblicazione_ns
-        FROM misure_latenza WHERE run_id = ? AND percorso = ? AND chiusura_ns = ? AND evento IS NULL
+        FROM replay.misure_latenza WHERE run_id = ? AND percorso = ? AND chiusura_ns = ? AND evento IS NULL
     """, (run_id, MICRO_BATCH, ritardo.confine_ns)).fetchone()
     if len(eventi) != 2 or not lotto:
         raise ValueError("Mancano le misure del tentativo, della consegna o del lotto.")
@@ -460,15 +452,15 @@ def verifica_riordino(db, run_id, ritardo):
 
 def verifica_raffica(db, run_id, riferimento_run_id):
     invii = db.execute("""
-        SELECT invio_ns, ingresso_broker_ns FROM misure_latenza
+        SELECT invio_ns, ingresso_broker_ns FROM replay.misure_latenza
         WHERE run_id = ? AND percorso = ? AND chiusura_ns = ? AND evento IS NOT NULL
-        ORDER BY posizione DESC LIMIT ?
+        ORDER BY posizione DESC OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY
     """, (run_id, EVENT_DRIVEN, FINESTRA_NS, EVENTI_RAFFICA)).fetchall()
-    if len(invii) != EVENTI_RAFFICA or len(set(invii)) != 1:
+    if len(invii) != EVENTI_RAFFICA or len({tuple(r) for r in invii}) != 1:
         raise ValueError("Le misure non confermano un unico invio e ingresso al broker per tutta la raffica.")
     riferimento, raffica = [
         db.execute("""
-            SELECT evento, servizio_broker_ns FROM misure_latenza
+            SELECT evento, servizio_broker_ns FROM replay.misure_latenza
             WHERE run_id = ? AND percorso = ? AND evento IS NOT NULL ORDER BY posizione
         """, (prova, EVENT_DRIVEN)).fetchall()
         for prova in (riferimento_run_id, run_id)
@@ -480,22 +472,25 @@ def verifica_raffica(db, run_id, riferimento_run_id):
 
 def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=None, raffica=False):
     with db:
-        run_id = db.execute("""
-            INSERT INTO esecuzioni_distribuite (
-                stato, avvio_utc, inizio_log_utc, fine_log_utc, fattore_replay, velocita
-            ) VALUES ('in_corso', ?, ?, ?, ?, ?)
-        """, (ora_utc(), INIZIO.isoformat(), ora_log(DURATA_NS).isoformat(),
-              FATTORE_REPLAY, args.velocita)).lastrowid
-        db.execute("INSERT INTO profili_broker VALUES (?, ?, ?, ?, ?)",
+        run_id = prossimo_run(db)
+        db.execute("""
+            INSERT INTO replay.esecuzioni_distribuite (
+                run_id, stato, avvio_utc, inizio_log_utc, fine_log_utc, fattore_replay, velocita
+            ) VALUES (?, 'in_corso', ?, ?, ?, ?, ?)
+        """, (run_id, ora_utc(), INIZIO.isoformat(), ora_log(DURATA_NS).isoformat(),
+              FATTORE_REPLAY, args.velocita))
+        db.cursor().executemany("INSERT INTO replay.avanzamento VALUES (?, ?, 0)",
+                                [(run_id, EVENT_DRIVEN), (run_id, MICRO_BATCH)])
+        db.execute("INSERT INTO replay.profili_broker VALUES (?, ?, ?, ?, ?)",
                    (run_id, riferimento_run_id, *servizio_ms, args.seme))
         if ritardo:
-            db.execute("INSERT INTO profili_riordino VALUES (?, ?, ?, ?)",
+            db.execute("INSERT INTO replay.profili_riordino VALUES (?, ?, ?, ?)",
                        (run_id, ritardo.evento, ritardo.confine_ns, ritardo.attesa_ms))
         if raffica:
-            db.execute("INSERT INTO profili_raffica VALUES (?, ?, ?)", (run_id, FINESTRA_NS, EVENTI_RAFFICA))
+            db.execute("INSERT INTO replay.profili_raffica VALUES (?, ?, ?)", (run_id, FINESTRA_NS, EVENTI_RAFFICA))
     stato = "errore"
     try:
-        print(f"Esecuzione {run_id} | {args.archivio}")
+        print(f"Esecuzione {run_id} | LOGISTICS_DWH.replay")
         print(f"Replay {FATTORE_REPLAY}x. Ogni ora del log dura "
               f"{FINESTRA_NS / NS / args.velocita:g} secondi a schermo.", flush=True)
         if servizio_ms[1]:
@@ -509,8 +504,8 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
         misure = esegui_processi(args, run_id, servizio_ms, attesa_coda_s, ritardo=ritardo, raffica=raffica)
         # Le scritture di misura arrivano dopo il completamento di entrambi i consumer.
         with db:
-            db.executemany("""
-                INSERT INTO misure_latenza (
+            db.cursor().executemany("""
+                INSERT INTO replay.misure_latenza (
                     run_id, percorso, posizione, evento, chiusura_ns, pianificato_ns, invio_ns,
                     ingresso_broker_ns, servizio_broker_ns, disponibile_broker_ns, ricezione_ns, pubblicazione_ns,
                     posizione_arrivo, ritardo_trasporto_ns, inizio_elaborazione_ns
@@ -531,7 +526,7 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
     finally:
         with db:
             db.execute("""
-                UPDATE esecuzioni_distribuite SET stato = ?, termine_utc = ? WHERE run_id = ?
+                UPDATE replay.esecuzioni_distribuite SET stato = ?, termine_utc = ? WHERE run_id = ?
             """, (stato, ora_utc(), run_id))
     return run_id
 
@@ -539,34 +534,31 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
 def stampa_confronto(db, prove):
     for run_id, scenario in prove:
         eventi, accodati, attesa_massima = db.execute("""
-            SELECT COUNT(*), COALESCE(SUM(coda_broker_ms > 0), 0), COALESCE(MAX(coda_broker_ms), 0)
-            FROM latenze_replay WHERE run_id = ? AND percorso = ? AND evento IS NOT NULL
+            SELECT COUNT(*), COALESCE(SUM(CASE WHEN coda_broker_ms > 0 THEN 1 ELSE 0 END), 0), COALESCE(MAX(coda_broker_ms), 0)
+            FROM replay.latenze_replay WHERE run_id = ? AND percorso = ? AND evento IS NOT NULL
         """, (run_id, EVENT_DRIVEN)).fetchone()
         print(f"[Latenze reali] Run {run_id}, {scenario}, {accodati} eventi su {eventi} in attesa in coda. "
               f"Attesa massima {attesa_massima:.0f} ms.")
         for movimento, coda, servizio, avviso, anticipo in db.execute("""
             SELECT r.movimento, e.coda_broker_ms, e.servizio_broker_ms, e.invio_a_pubblicazione_ms,
                    m.invio_a_pubblicazione_ms - e.invio_a_pubblicazione_ms
-            FROM registro_eccezioni r
-            JOIN latenze_replay e ON e.run_id = r.run_id AND e.posizione = r.posizione AND e.percorso = ?
-            JOIN latenze_replay m ON m.run_id = r.run_id AND m.posizione = r.posizione AND m.percorso = ?
+            FROM replay.registro_eccezioni r
+            JOIN replay.latenze_replay e ON e.run_id = r.run_id AND e.posizione = r.posizione AND e.percorso = ?
+            JOIN replay.latenze_replay m ON m.run_id = r.run_id AND m.posizione = r.posizione AND m.percorso = ?
             WHERE r.run_id = ? AND r.ordine = ? ORDER BY r.posizione
         """, (EVENT_DRIVEN, MICRO_BATCH, run_id, ORDINE_DEMO)):
             print(f"  {movimento}: coda {coda:.0f} ms, servizio {servizio:.0f} ms, "
                   f"avviso dopo {avviso:.0f} ms, anticipo sul lotto {anticipo:.0f} ms")
         for chiusura, ritardo in db.execute("""
-            SELECT chiusura_ns, pianificato_a_pubblicazione_ms FROM latenze_replay
+            SELECT chiusura_ns, pianificato_a_pubblicazione_ms FROM replay.latenze_replay
             WHERE run_id = ? AND percorso = ? AND evento IS NULL ORDER BY chiusura_ns
         """, (run_id, MICRO_BATCH)):
             print(f"  lotto delle {ora_log(chiusura):%H:%M} UTC pubblicato {ritardo:.0f} ms dopo il confine previsto")
 
 
 def avvia(args):
-    args.archivio = args.archivio.resolve()
     if args.database is not None:
         args.database = args.database.resolve(strict=True)
-        if args.archivio == args.database or (args.archivio.exists() and args.database.samefile(args.archivio)):
-            raise ValueError("Il database OCEL e l'archivio operativo devono essere distinti.")
     print(f"Sorgente: {args.database or 'SQL Server localhost/OCEL_SOURCE'}", flush=True)
     piano, args.contesto = prepara_replay(args.database, args.raw)
     if args.confronta_raffica and sum(0 <= t < FINESTRA_NS for t, _ in piano) < EVENTI_RAFFICA:
@@ -578,9 +570,9 @@ def avvia(args):
         posizione_consegna = eventi_finestra.get(CONSEGNA_DEMO)
         if posizione_fallimento is None or posizione_consegna is None or posizione_fallimento >= posizione_consegna:
             raise ValueError("Il tratto OCEL deve contenere il tentativo fallito seguito dalla consegna del collo dimostrativo.")
-    args.archivio.parent.mkdir(parents=True, exist_ok=True)
-    with closing(apri_archivio(args.archivio)) as db:
-        configura_archivio(db, args.archivio)
+    with closing(apri_archivio()) as db:
+        with db:
+            db.execute((SQL / "crea_replay.sql").read_text(encoding="utf-8"))
         if args.confronta_raffica:
             riferimento = esegui(db, args, piano, SERVIZIO_CODA_MS)
             carico = esegui(db, args, piano, SERVIZIO_CODA_MS, riferimento_run_id=riferimento, raffica=True)
@@ -604,7 +596,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", type=Path,
                         help="File SQLite per il confronto locale. Di default legge SQL Server OCEL_SOURCE.")
-    parser.add_argument("--archivio", type=Path, default=ARCHIVIO, help="Archivio SQLite riutilizzato fra le prove.")
     parser.add_argument("--velocita", type=numero_positivo, default=2.0,
                         help="Moltiplicatore delle attese del replay (default 2).")
     scenari = parser.add_mutually_exclusive_group()
@@ -632,12 +623,12 @@ def main():
             consuma(args.broker, args.run_id, DURATA_NS)
         else:
             consuma = consuma_eventi if args.ruolo == EVENT_DRIVEN else consuma_finestre
-            with closing(apri_archivio(args.archivio)) as db:
+            with closing(apri_archivio()) as db:
                 misure = consuma(args, db)
             args.file_misure.write_text(json.dumps(misure), encoding="utf-8")
     except KeyboardInterrupt:
         parser.exit(130, "Replay interrotto. Le transazioni confermate sono consultabili.\n")
-    except (OSError, sqlite3.Error, ValueError, RuntimeError, OverflowError) as errore:
+    except (OSError, pyodbc.Error, sqlite3.Error, ValueError, RuntimeError, OverflowError) as errore:
         parser.exit(1, f"Errore nel replay distribuito: {errore}\n")
 
 

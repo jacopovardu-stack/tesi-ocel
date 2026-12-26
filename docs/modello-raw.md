@@ -31,8 +31,8 @@ Con i [prerequisiti del replay](../README.md#avvio-rapido-su-windows) esegui
 ~~~
 
 Il terzo consumer crea lo [schema RAW](../sql/crea_raw.sql) al primo avvio.
-Usa lo stesso archivio SQLite delle esecuzioni per conservare la numerazione
-dei run. I due consumer della demo continuano a scrivere i risultati in SQLite.
+Il `run_id` assegnato in `replay.esecuzioni_distribuite` collega le cinque
+tabelle RAW agli avvisi e ai lotti dello stesso replay in `LOGISTICS_DWH`.
 I tempi di acquisizione sono UTC. Lo storico precaricato ha emission_time NULL.
 
 Durante il replay esegui più volte in SSMS questa query, impostando

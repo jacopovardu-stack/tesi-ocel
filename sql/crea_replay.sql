@@ -1,0 +1,147 @@
+USE [LOGISTICS_DWH];
+IF SCHEMA_ID(N'replay') IS NULL EXEC(N'CREATE SCHEMA replay');
+
+IF OBJECT_ID(N'replay.esecuzioni_distribuite', N'U') IS NULL
+CREATE TABLE replay.esecuzioni_distribuite (
+    run_id bigint PRIMARY KEY,
+    stato nvarchar(16) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    avvio_utc datetimeoffset(6) NOT NULL,
+    termine_utc datetimeoffset(6) NULL,
+    inizio_log_utc datetimeoffset(6) NOT NULL,
+    fine_log_utc datetimeoffset(6) NOT NULL,
+    fattore_replay bigint NOT NULL,
+    velocita float NOT NULL
+);
+
+IF OBJECT_ID(N'replay.avanzamento', N'U') IS NULL
+CREATE TABLE replay.avanzamento (
+    run_id bigint NOT NULL REFERENCES replay.esecuzioni_distribuite(run_id),
+    percorso nvarchar(16) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    posizione bigint NOT NULL,
+    PRIMARY KEY (run_id, percorso)
+);
+
+IF OBJECT_ID(N'replay.registro_eccezioni', N'U') IS NULL
+CREATE TABLE replay.registro_eccezioni (
+    run_id bigint NOT NULL REFERENCES replay.esecuzioni_distribuite(run_id),
+    posizione bigint NOT NULL,
+    evento nvarchar(128) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    ordine nvarchar(128) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    collo nvarchar(128) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    movimento nvarchar(16) COLLATE Latin1_General_100_BIN2 NOT NULL CHECK (movimento IN ('apertura', 'chiusura')),
+    storico_utc datetimeoffset(6) NOT NULL,
+    emissione_ns bigint NOT NULL,
+    invio_utc datetimeoffset(6) NOT NULL,
+    scrittura_utc datetimeoffset(6) NOT NULL,
+    PRIMARY KEY (run_id, evento, ordine, collo, movimento)
+);
+
+IF OBJECT_ID(N'replay.finestre_micro_batch', N'U') IS NULL
+CREATE TABLE replay.finestre_micro_batch (
+    run_id bigint NOT NULL REFERENCES replay.esecuzioni_distribuite(run_id),
+    chiusura_ns bigint NOT NULL,
+    posizione bigint NOT NULL,
+    eventi bigint NOT NULL,
+    ordini_aggiornati bigint NOT NULL,
+    scrittura_utc datetimeoffset(6) NOT NULL,
+    PRIMARY KEY (run_id, chiusura_ns)
+);
+
+IF OBJECT_ID(N'replay.eventi_micro_batch', N'U') IS NULL
+CREATE TABLE replay.eventi_micro_batch (
+    run_id bigint NOT NULL,
+    chiusura_ns bigint NOT NULL,
+    posizione bigint NOT NULL,
+    evento nvarchar(128) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    tipo nvarchar(128) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    storico_utc datetimeoffset(6) NOT NULL,
+    emissione_ns bigint NOT NULL,
+    FOREIGN KEY (run_id, chiusura_ns) REFERENCES replay.finestre_micro_batch(run_id, chiusura_ns),
+    PRIMARY KEY (run_id, posizione),
+    UNIQUE (run_id, evento)
+);
+
+IF OBJECT_ID(N'replay.stato_micro_batch', N'U') IS NULL
+CREATE TABLE replay.stato_micro_batch (
+    run_id bigint NOT NULL,
+    chiusura_ns bigint NOT NULL,
+    ordine nvarchar(128) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    previsti bigint NOT NULL,
+    consegnati bigint NOT NULL,
+    colli bigint NOT NULL,
+    prima datetimeoffset(0) NULL,
+    completa datetimeoffset(0) NULL,
+    tentativi bigint NOT NULL,
+    eccezioni bigint NOT NULL,
+    FOREIGN KEY (run_id, chiusura_ns) REFERENCES replay.finestre_micro_batch(run_id, chiusura_ns),
+    PRIMARY KEY (run_id, chiusura_ns, ordine)
+);
+
+IF OBJECT_ID(N'replay.profili_broker', N'U') IS NULL
+CREATE TABLE replay.profili_broker (
+    run_id bigint PRIMARY KEY REFERENCES replay.esecuzioni_distribuite(run_id),
+    riferimento_run_id bigint NULL REFERENCES replay.profili_broker(run_id),
+    servizio_min_ms bigint NOT NULL,
+    servizio_max_ms bigint NOT NULL,
+    seme bigint NOT NULL
+);
+
+IF OBJECT_ID(N'replay.profili_riordino', N'U') IS NULL
+CREATE TABLE replay.profili_riordino (
+    run_id bigint PRIMARY KEY REFERENCES replay.profili_broker(run_id),
+    evento_trattenuto nvarchar(128) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    confine_ns bigint NOT NULL,
+    attesa_ms bigint NOT NULL CHECK (attesa_ms > 0)
+);
+
+IF OBJECT_ID(N'replay.profili_raffica', N'U') IS NULL
+CREATE TABLE replay.profili_raffica (
+    run_id bigint PRIMARY KEY REFERENCES replay.profili_broker(run_id),
+    chiusura_ns bigint NOT NULL,
+    numero_eventi bigint NOT NULL CHECK (numero_eventi > 1)
+);
+
+IF OBJECT_ID(N'replay.misure_latenza', N'U') IS NULL
+CREATE TABLE replay.misure_latenza (
+    run_id bigint NOT NULL REFERENCES replay.profili_broker(run_id),
+    percorso nvarchar(16) COLLATE Latin1_General_100_BIN2 NOT NULL CHECK (percorso IN ('event-driven', 'micro-batch')),
+    posizione bigint NOT NULL,
+    evento nvarchar(128) COLLATE Latin1_General_100_BIN2 NULL,
+    chiusura_ns bigint NOT NULL,
+    pianificato_ns bigint NOT NULL,
+    invio_ns bigint NOT NULL,
+    ingresso_broker_ns bigint NOT NULL,
+    servizio_broker_ns bigint NOT NULL,
+    disponibile_broker_ns bigint NOT NULL,
+    ricezione_ns bigint NOT NULL,
+    pubblicazione_ns bigint NULL,
+    posizione_arrivo bigint NOT NULL,
+    ritardo_trasporto_ns bigint NOT NULL CHECK (ritardo_trasporto_ns >= 0),
+    inizio_elaborazione_ns bigint NULL,
+    CHECK (inizio_elaborazione_ns IS NULL OR (ricezione_ns <= inizio_elaborazione_ns
+           AND (pubblicazione_ns IS NULL OR inizio_elaborazione_ns <= pubblicazione_ns))),
+    PRIMARY KEY (run_id, percorso, posizione),
+    CHECK (pianificato_ns <= invio_ns
+           AND invio_ns <= ingresso_broker_ns
+           AND servizio_broker_ns >= 0
+           AND ingresso_broker_ns + servizio_broker_ns + ritardo_trasporto_ns <= disponibile_broker_ns
+           AND disponibile_broker_ns <= ricezione_ns
+           AND (pubblicazione_ns IS NULL OR ricezione_ns <= pubblicazione_ns))
+);
+
+IF OBJECT_ID(N'replay.latenze_replay', N'V') IS NULL
+EXEC(N'CREATE VIEW replay.latenze_replay AS
+SELECT run_id, percorso, posizione, evento, chiusura_ns,
+       (invio_ns - pianificato_ns) / 1000000.0 AS ritardo_invio_ms,
+       (ingresso_broker_ns - invio_ns) / 1000000.0 AS invio_a_broker_ms,
+       (disponibile_broker_ns - ingresso_broker_ns - servizio_broker_ns - ritardo_trasporto_ns)
+           / 1000000.0 AS coda_broker_ms,
+       servizio_broker_ns / 1000000.0 AS servizio_broker_ms,
+       (ricezione_ns - disponibile_broker_ns) / 1000000.0 AS disponibile_a_ricezione_ms,
+       (pubblicazione_ns - ricezione_ns) / 1000000.0 AS ricezione_a_pubblicazione_ms,
+       (pubblicazione_ns - invio_ns) / 1000000.0 AS invio_a_pubblicazione_ms,
+       (pubblicazione_ns - pianificato_ns) / 1000000.0 AS pianificato_a_pubblicazione_ms,
+       posizione_arrivo,
+       ritardo_trasporto_ns / 1000000.0 AS ritardo_trasporto_ms,
+       (inizio_elaborazione_ns - ricezione_ns) / 1000000.0 AS attesa_elaborazione_ms
+FROM replay.misure_latenza;');

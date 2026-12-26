@@ -6,7 +6,6 @@ from pathlib import Path
 RADICE = Path(__file__).resolve().parents[1]
 SQL = RADICE / "sql"
 DATASET = RADICE / "data" / "order-management.sqlite"
-ARCHIVIO = Path("output_demo_sqlite/replay_distribuito.sqlite")
 
 ODBC = (
     "DRIVER={ODBC Driver 18 for SQL Server};SERVER=localhost;"

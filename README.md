@@ -50,8 +50,8 @@ I tre consumer lavorano in processi separati.
 | Percorso | Quando pubblica | Destinazione |
 | --- | --- | --- |
 | RAW (`--raw`) | A ogni evento ricevuto | SQL Server, schema `raw` in `LOGISTICS_DWH` |
-| Event-driven | All'apertura o chiusura di un'eccezione | SQLite, `registro_eccezioni` |
-| Micro-batch | Alla chiusura di ogni finestra completa | SQLite, `eventi_micro_batch` e `stato_micro_batch` |
+| Event-driven | All'apertura o chiusura di un'eccezione | SQL Server, `replay.registro_eccezioni` |
+| Micro-batch | Alla chiusura di ogni finestra completa | SQL Server, `replay.eventi_micro_batch` e `replay.stato_micro_batch` |
 
 Il riproduttore invia il tratto del 20 febbraio 2024 dalle 15:00 alle 17:00 UTC
 ai consumer attraverso il broker. A 60×, con la velocità di
@@ -69,7 +69,7 @@ il controllo confronta 18.809 eventi, 9.826 oggetti, 131.672 associazioni
 evento-oggetto, 16.897 attributi e 25.492 relazioni tra oggetti.
 
 Per ripetere la prova sul file originale aggiungi `--database data/order-management.sqlite`.
-Ometti `--raw` per escludere la scrittura in SQL Server.
+Ometti `--raw` per escludere solo il consumer RAW. Il replay richiede comunque SQL Server.
 La [guida al replay](docs/replay-distribuito.md) descrive le prove di latenza,
 raffica e riordino. La [guida al RAW](docs/modello-raw.md) riporta i controlli in SSMS.
 
@@ -90,14 +90,16 @@ ricostruire lo stato prima delle 16:00 UTC e confrontarlo con il micro-batch.
 Puoi avviare il consuntivo a replay fermo.
 [Guida al consuntivo e query SSMS](docs/consuntivo.md)
 
-Il replay conserva le misure e i risultati event-driven e micro-batch in
-`output_demo_sqlite/replay_distribuito.sqlite`. Gli eventuali consuntivi
-precedenti restano nel file locale. Le nuove esecuzioni hanno una numerazione
-indipendente in SQL Server.
+## Dove leggere i risultati
+
+In SSMS apri `LOGISTICS_DWH`. Gli schemi `raw` e `replay` condividono il
+`run_id`. Il consuntivo usa un proprio `id_consuntivo` nello schema `batch`.
+Le prove precedenti restano nel vecchio archivio SQLite locale. Il replay
+non lo aggiorna e non richiede più il parametro `--archivio`, ora rimosso.
 
 ## Struttura del codice
 
 I tre script in radice sono i comandi da avviare. In [ocel](ocel/) si trovano
 il broker, il motore che aggiorna gli ordini, la ricostruzione dei legami tra
 oggetti e la scrittura RAW. Gli script per SQL Server sono in [sql](sql/).
-Le query per l'archivio locale e i controlli sono in [sql/sqlite](sql/sqlite/).
+Il [ricalcolo indipendente](sql/sqlite/verifica_replay.sql) usa SQLite in memoria.

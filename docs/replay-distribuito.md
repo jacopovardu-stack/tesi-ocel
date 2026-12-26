@@ -37,7 +37,10 @@ lo stato **2/2 articoli consegnati**. Il lotto delle **17:00 UTC** contiene
 altri 7 eventi. Il controllo finale confronta gli eventi dei lotti con la
 sorgente e verifica in SQL le eccezioni del tratto e gli stati a ogni chiusura.
 
-## Risultati delle esecuzioni di riferimento
+## Risultati storici con SQLite
+
+Queste misure precedono la migrazione. Per misurare le latenze con SQL Server
+occorre ripetere gli esperimenti, perché il tempo di commit è parte della misura.
 
 Il confronto riguarda `o-991728` su un singolo PC Windows, con fattore 60×
 e velocità di visualizzazione 2. Le esecuzioni 6 e 7 sono la prova base e
@@ -55,30 +58,38 @@ ha pubblicato lo stato dell'ordine a 2/2 articoli consegnati e zero eccezioni
 aperte. In ciascuna prova sono stati riconciliati 20 eventi del tratto,
 1.807 stati e 8 movimenti delle eccezioni.
 
-## Consultazione in DBeaver
+## Consultazione in SSMS
 
-In DBeaver apri una connessione SQLite a
-`output_demo_sqlite/replay_distribuito.sqlite`. Il percorso resta lo stesso a
-ogni avvio e il `run_id` identifica la prova. Premi **F5** nella scheda
-**Dati** per rileggere le righe confermate durante il replay. La chiusura
+Seleziona `LOGISTICS_DWH` ed esegui le query con **F5**. Il replay crea
+[lo schema e le tabelle](../sql/crea_replay.sql) al primo avvio. Il nuovo
+`run_id` supera il massimo presente nel registro delle esecuzioni e nel RAW.
+L'opzione `--database` cambia solo la sorgente. I risultati vanno sempre
+su SQL Server. Il controllo finale usa SQLite in memoria per il ricalcolo
+indipendente, senza creare file.
+
+Durante il replay riesegui le query per osservare le transazioni confermate.
+La chiusura
 `0` identifica lo stato iniziale ricostruito dal prefisso.
 
 ```sql
+USE LOGISTICS_DWH;
+DECLARE @run_id bigint = (SELECT MAX(run_id) FROM replay.esecuzioni_distribuite);
+
 SELECT storico_utc, evento, collo, movimento, invio_utc, scrittura_utc
-FROM registro_eccezioni
-WHERE run_id = (SELECT MAX(run_id) FROM esecuzioni_distribuite)
+FROM replay.registro_eccezioni
+WHERE run_id = @run_id
   AND ordine = 'o-991728'
 ORDER BY posizione;
 
 SELECT chiusura_ns / 1000000000 AS chiusura_replay_s, consegnati, previsti, eccezioni
-FROM stato_micro_batch
-WHERE run_id = (SELECT MAX(run_id) FROM esecuzioni_distribuite)
+FROM replay.stato_micro_batch
+WHERE run_id = @run_id
   AND ordine = 'o-991728'
 ORDER BY chiusura_ns;
 
 SELECT chiusura_ns / 1000000000 AS chiusura_replay_s, eventi, ordini_aggiornati
-FROM finestre_micro_batch
-WHERE run_id = (SELECT MAX(run_id) FROM esecuzioni_distribuite)
+FROM replay.finestre_micro_batch
+WHERE run_id = @run_id
   AND chiusura_ns > 0
 ORDER BY chiusura_ns;
 ```
@@ -111,7 +122,7 @@ prova su un solo host. Il risultato confronta due configurazioni dello stesso
 prototipo alla stessa velocità. Il ricalcolo SQL verifica gli stati e gli
 eventi pubblicati in entrambe.
 
-Le esecuzioni si aggiungono allo stesso archivio SQLite. `profili_broker`
+Le esecuzioni si aggiungono allo schema `replay`. `profili_broker`
 collega l'esecuzione con coda al riferimento e conserva seme e intervallo di
 servizio. `misure_latenza` registra i campioni sul clock monotono del PC.
 `latenze_replay` li espone in millisecondi.
@@ -120,23 +131,23 @@ servizio. `misure_latenza` registra i campioni sul clock monotono del PC.
 | --- | --- |
 | Coda broker | Dall'ingresso all'inizio del servizio simulato. |
 | Servizio broker | Tempo assegnato dal simulatore prima che l'evento sia leggibile. |
-| Ricezione a pubblicazione | Dalla risposta HTTP decodificata dal consumer al ritorno del commit SQLite. |
-| Invio a pubblicazione | Dall'invio al broker al ritorno del commit SQLite. |
+| Ricezione a pubblicazione | Dalla risposta HTTP decodificata dal consumer al ritorno del commit su SQL Server. |
+| Invio a pubblicazione | Dall'invio al broker al ritorno del commit su SQL Server. |
 | Ritardo del lotto | Dalla scadenza pianificata al ritorno del commit del micro-batch. Corrisponde a `pianificato_a_pubblicazione_ms` per le righe con `evento IS NULL`. |
 
 Il tempo di pubblicazione event-driven si valorizza quando viene confermato
 un movimento dell'eccezione. Il riepilogo nel terminale mostra il ritardo
 dell'avviso e il suo anticipo sulla pubblicazione del lotto che contiene
-lo stesso evento. Puoi rileggere il confronto per `o-991728` in DBeaver.
+lo stesso evento. Puoi rileggere il confronto per `o-991728` in SSMS.
 
 ```sql
-WITH ultima AS (
-    SELECT p.run_id, p.riferimento_run_id
-    FROM profili_broker p
-    JOIN profili_broker b ON b.run_id = p.riferimento_run_id
-    JOIN esecuzioni_distribuite e ON e.run_id = p.run_id
+;WITH ultima AS (
+    SELECT TOP (1) p.run_id, p.riferimento_run_id
+    FROM replay.profili_broker p
+    JOIN replay.profili_broker b ON b.run_id = p.riferimento_run_id
+    JOIN replay.esecuzioni_distribuite e ON e.run_id = p.run_id
     WHERE b.servizio_max_ms = 0 AND e.stato = 'completata'
-    ORDER BY p.run_id DESC LIMIT 1
+    ORDER BY p.run_id DESC
 ), prove AS (
     SELECT riferimento_run_id AS run_id, 'Base' AS scenario FROM ultima
     UNION ALL
@@ -148,9 +159,9 @@ SELECT p.run_id, p.scenario, r.movimento,
        ROUND(a.invio_a_pubblicazione_ms, 1) AS avviso_ms,
        ROUND(l.invio_a_pubblicazione_ms - a.invio_a_pubblicazione_ms, 1) AS anticipo_sul_lotto_ms
 FROM prove p
-JOIN registro_eccezioni r ON r.run_id = p.run_id
-JOIN latenze_replay a ON a.run_id = r.run_id AND a.posizione = r.posizione AND a.percorso = 'event-driven'
-JOIN latenze_replay l ON l.run_id = r.run_id AND l.posizione = r.posizione AND l.percorso = 'micro-batch'
+JOIN replay.registro_eccezioni r ON r.run_id = p.run_id
+JOIN replay.latenze_replay a ON a.run_id = r.run_id AND a.posizione = r.posizione AND a.percorso = 'event-driven'
+JOIN replay.latenze_replay l ON l.run_id = r.run_id AND l.posizione = r.posizione AND l.percorso = 'micro-batch'
 WHERE r.ordine = 'o-991728'
 ORDER BY p.run_id, r.posizione;
 ```
@@ -176,7 +187,7 @@ il tentativo fallito e poi la consegna. Per `o-991728` si vedono l'apertura
 e la chiusura dell'eccezione in questa sequenza.
 
 Il micro-batch può leggere il lotto quando è disponibile l'intero prefisso
-fino al marcatore. Durante l'attesa, in SQLite si vede l'ultimo stato
+fino al marcatore. Durante l'attesa, in SSMS si vede l'ultimo stato
 pubblicato, pari a 1/2 articoli consegnati. Dopo l'arrivo del tentativo
 fallito il lotto delle 16:00 pubblica 13 eventi e aggiorna l'ordine a
 2/2 con zero eccezioni aperte. La prova verifica esattamente questo
@@ -190,19 +201,19 @@ i messaggi. Entrambe le sequenze includono i marcatori. La vista
 dall'attesa fra ricezione e inizio elaborazione event-driven.
 
 ```sql
-WITH ultima AS (
-    SELECT p.run_id, p.evento_trattenuto, p.confine_ns
-    FROM profili_riordino p
-    JOIN esecuzioni_distribuite e ON e.run_id = p.run_id
+;WITH ultima AS (
+    SELECT TOP (1) p.run_id, p.evento_trattenuto, p.confine_ns
+    FROM replay.profili_riordino p
+    JOIN replay.esecuzioni_distribuite e ON e.run_id = p.run_id
     WHERE e.stato = 'completata'
-    ORDER BY p.run_id DESC LIMIT 1
+    ORDER BY p.run_id DESC
 )
 SELECT l.posizione, l.posizione_arrivo,
        COALESCE(l.evento, 'Marcatore di fine finestra') AS messaggio,
        ROUND(l.ritardo_trasporto_ms, 1) AS ritardo_trasporto_ms,
        ROUND(l.attesa_elaborazione_ms, 1) AS attesa_elaborazione_ms
 FROM ultima u
-JOIN latenze_replay l ON l.run_id = u.run_id
+JOIN replay.latenze_replay l ON l.run_id = u.run_id
 WHERE (l.percorso = 'event-driven' AND l.evento IN (u.evento_trattenuto, 'deliver_p-660995'))
    OR (l.percorso = 'micro-batch' AND l.evento IS NULL AND l.chiusura_ns = u.confine_ns)
 ORDER BY l.posizione_arrivo;
@@ -244,34 +255,34 @@ risultati per il lotto delle 16:00 UTC.
 Il primo lotto contiene gli stessi 13 eventi e pubblica `o-991728` a 2/2
 articoli consegnati in entrambe le prove.
 
-In DBeaver, questa query confronta la prima finestra delle ultime due
+In SSMS, questa query confronta la prima finestra delle ultime due
 esecuzioni abbinate. `attesa_massima_ms` indica il tempo più lungo
 trascorso in coda da un evento del lotto. `ritardo_invio_max_ms` comprende
 l'attesa presso il produttore. `ritardo_lotto_ms` misura lo scarto fra la
 chiusura prevista e il commit del lotto.
 
 ```sql
-WITH ultima AS (
-    SELECT f.run_id, p.riferimento_run_id, f.chiusura_ns
-    FROM profili_raffica f
-    JOIN profili_broker p ON p.run_id = f.run_id
-    JOIN esecuzioni_distribuite e ON e.run_id = f.run_id
+;WITH ultima AS (
+    SELECT TOP (1) f.run_id, p.riferimento_run_id, f.chiusura_ns
+    FROM replay.profili_raffica f
+    JOIN replay.profili_broker p ON p.run_id = f.run_id
+    JOIN replay.esecuzioni_distribuite e ON e.run_id = f.run_id
     WHERE e.stato = 'completata'
-    ORDER BY f.run_id DESC LIMIT 1
+    ORDER BY f.run_id DESC
 ), prove AS (
     SELECT riferimento_run_id AS run_id, chiusura_ns, 'FIFO a invii distribuiti' AS scenario FROM ultima
     UNION ALL
     SELECT run_id, chiusura_ns, 'FIFO con raffica' FROM ultima
 )
 SELECT p.run_id, p.scenario, COUNT(*) AS eventi_lotto,
-       SUM(a.coda_broker_ms > 0) AS eventi_in_coda,
+       SUM(CASE WHEN a.coda_broker_ms > 0 THEN 1 ELSE 0 END) AS eventi_in_coda,
        ROUND(MAX(a.coda_broker_ms), 1) AS attesa_massima_ms,
        ROUND(MAX(a.ritardo_invio_ms), 1) AS ritardo_invio_max_ms,
        ROUND(l.pianificato_a_pubblicazione_ms, 1) AS ritardo_lotto_ms
 FROM prove p
-JOIN latenze_replay a ON a.run_id = p.run_id AND a.chiusura_ns = p.chiusura_ns
+JOIN replay.latenze_replay a ON a.run_id = p.run_id AND a.chiusura_ns = p.chiusura_ns
                     AND a.percorso = 'event-driven' AND a.evento IS NOT NULL
-JOIN latenze_replay l ON l.run_id = p.run_id AND l.chiusura_ns = p.chiusura_ns
+JOIN replay.latenze_replay l ON l.run_id = p.run_id AND l.chiusura_ns = p.chiusura_ns
                     AND l.percorso = 'micro-batch' AND l.evento IS NULL
 GROUP BY p.run_id, p.scenario, l.pianificato_a_pubblicazione_ms
 ORDER BY p.run_id;
