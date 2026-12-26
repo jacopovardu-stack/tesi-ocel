@@ -65,6 +65,14 @@ In SSMS apri `LOGISTICS_DWH` e segui la [prova sull'ordine o-991728](docs/replay
 
 Il risultato completo comprende 2.000 ordini nello schema `batch`. Per confrontarlo con la prima finestra usa il [consuntivo alle 16:00 UTC](docs/consuntivo.md).
 
+## Preparare il modello analitico
+
+Dopo il primo replay esegui [crea_dwh.sql](sql/crea_dwh.sql) in SSMS. Lo script crea il calendario 2023–2024 (731 giorni) e la tabella degli ordini. Al primo avvio la fact è vuota. Eseguire di nuovo lo script conserva le righe già presenti.
+
+Il caricamento previsto in Hop aggiornerà una riga per coppia `run_id` e `ordine`. Il cliente viene dall'evento di inserimento. Le date delle fasi successive restano nulle fino all'evento corrispondente. SQL Server calcola stato, durate e giorni di calendario. Per analizzare un singolo replay filtra sempre il `run_id`.
+
+Il primo collaudo userà i tagli delle 16 e delle 17 UTC del 20 febbraio 2024. A ogni passaggio si considerano gli eventi RAW precedenti al taglio esclusivo. Per gli ordini interessati si ricalcola lo stato dall'intera storia disponibile fino a quel momento. Il campo `fino_a_utc` indica l'ultimo taglio elaborato per quella riga. Prima di procedere al taglio successivo si confrontano gli stati con il [consuntivo](docs/consuntivo.md) allo stesso istante. Sono attesi 1.807 ordini a ciascun taglio, senza duplicati o differenze sui campi condivisi.
+
 ## Struttura del progetto
 
 I tre comandi si trovano nella radice. La cartella [ocel](ocel/) contiene il broker, il motore degli ordini e la gestione del RAW. In [sql](sql/) si trovano gli script per SQL Server e la [verifica indipendente](sql/sqlite/verifica_replay.sql), che usa SQLite in memoria senza creare file.
