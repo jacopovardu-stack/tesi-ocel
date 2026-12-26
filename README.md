@@ -8,6 +8,8 @@ Progetto di tesi di Jacopo Ardu, laurea magistrale LM-31 in Ingegneria Gestional
 
 Per seguire un ordine dalla sorgente fino alle tabelle operative e capire le scelte di progetto, leggi [Dal tentativo fallito al consuntivo](docs/architettura.md).
 
+I [risultati sperimentali del replay](docs/risultati-replay.md) mostrano quanto cambia l'anticipo degli avvisi al variare della finestra, del carico sul broker e dell'ordine di arrivo.
+
 ## Come funziona
 
 Il produttore legge `OCEL_SOURCE` e invia gli eventi a un broker HTTP locale. Con `--raw` un unico consumer acquisisce i dati e aggiorna le tabelle operative (OPS). Un secondo consumer legge gli stessi messaggi per il confronto micro-batch. Entrambi scrivono in `LOGISTICS_DWH` e girano sullo stesso PC.
