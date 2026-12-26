@@ -14,6 +14,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 EVENT_DRIVEN = "event-driven"
 MICRO_BATCH = "micro-batch"
+RAW = "raw"
 MS = 1_000_000
 NS = 1_000_000_000
 APRI_HTTP = build_opener(ProxyHandler({}))
@@ -34,7 +35,7 @@ def richiesta(indirizzo, percorso, dati=None):
 
 
 class Broker(ThreadingHTTPServer):
-    def __init__(self, servizio_ms=(0, 0), seme=42, ritardo=None):
+    def __init__(self, servizio_ms=(0, 0), seme=42, ritardo=None, raw=False):
         super().__init__(("127.0.0.1", 0), Richieste)
         self.messaggi = []
         self.chiusure = []
@@ -44,6 +45,8 @@ class Broker(ThreadingHTTPServer):
         self.prefisso_disponibile = 0
         self.disponibili_oltre_prefisso = set()
         self.posizioni = {EVENT_DRIVEN: 0, MICRO_BATCH: 0}
+        if raw:
+            self.posizioni[RAW] = 0
         self.nuovi_dati = Condition()
         self.servizio_ms = servizio_ms
         self.generatore = Random(seme)
@@ -116,7 +119,7 @@ class Broker(ThreadingHTTPServer):
             while True:
                 adesso = perf_counter_ns()
                 self.rendi_disponibili(adesso)
-                messaggi = self.consegne[dopo:] if percorso == EVENT_DRIVEN else self.lotto_pronto(dopo)
+                messaggi = self.lotto_pronto(dopo) if percorso == MICRO_BATCH else self.consegne[dopo:]
                 if messaggi:
                     return messaggi
                 attendi_fino = scadenza
@@ -146,7 +149,7 @@ class Richieste(BaseHTTPRequestHandler):
 
     def do_GET(self):
         percorso, _, valore = self.path.lstrip("/").partition("/")
-        if percorso not in (EVENT_DRIVEN, MICRO_BATCH, "pronti") or not valore.isascii() or not valore.isdecimal():
+        if (percorso != "pronti" and percorso not in self.server.posizioni) or not valore.isascii() or not valore.isdecimal():
             self.send_error(404)
             return
         posizione = int(valore)
@@ -176,6 +179,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--servizio-ms", nargs=2, type=int, default=(0, 0), metavar=("MIN", "MAX"))
     parser.add_argument("--seme", type=int, default=42)
+    parser.add_argument("--raw", action="store_true")
     parser.add_argument("--trattieni", nargs=3, metavar=("EVENTO", "CONFINE_NS", "ATTESA_MS"))
     args = parser.parse_args()
     minimo, massimo = args.servizio_ms
@@ -190,7 +194,7 @@ if __name__ == "__main__":
             parser.error("Il confine e l'attesa devono essere interi.")
         if ritardo.confine_ns <= 0 or ritardo.attesa_ms <= 0:
             parser.error("Il confine e l'attesa devono essere maggiori di zero.")
-    with Broker(args.servizio_ms, args.seme, ritardo) as broker:
+    with Broker(args.servizio_ms, args.seme, ritardo, args.raw) as broker:
         host, porta = broker.server_address
         print(f"http://{host}:{porta}", flush=True)
         broker.serve_forever()

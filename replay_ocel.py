@@ -72,6 +72,7 @@ class Evento:
     storico: datetime
     articoli: tuple
     oggetto: str | None
+    relazioni: tuple = ()
 
 
 @dataclass
@@ -139,12 +140,14 @@ def leggi_eventi(db, *, sql_server=False):
         # pyodbc non legge direttamente datetimeoffset. Restituiamo ISO 8601 in UTC.
         orario = "CONVERT(varchar(19), CAST(SWITCHOFFSET(ocel_time, '+00:00') AS datetime2(0)), 126) + 'Z'"
     relazioni = defaultdict(lambda: defaultdict(set))
+    tipi_oggetto = dict((oid, tipo) for oid, tipo in db.execute(
+        f"SELECT ocel_id, ocel_type FROM {schema}[object]"
+    ))
     for evento, ruolo, oggetto in db.execute(f"""
-        SELECT r.ocel_event_id, r.ocel_qualifier, r.ocel_object_id
-        FROM {schema}[event_object] r JOIN {schema}[event] e ON e.ocel_id = r.ocel_event_id
-        WHERE e.ocel_type IN ('place order', 'create package', 'failed delivery', 'package delivered')
-          AND r.ocel_qualifier IN ('order', 'item', 'creates', 'shipped package')
+        SELECT ocel_event_id, ocel_qualifier, ocel_object_id FROM {schema}[event_object]
     """):
+        if oggetto not in tipi_oggetto:
+            raise ValueError(f"{evento}: oggetto sconosciuto {oggetto}")
         relazioni[evento][ruolo].add(oggetto)
 
     eventi = []
@@ -159,7 +162,12 @@ def leggi_eventi(db, *, sql_server=False):
                 FALLIMENTO: "shipped package", CONSEGNA: "shipped package",
             }.get(tipo)
             oggetto = unico(oggetti, ruolo, evento) if ruolo else None
-            eventi.append(Evento(evento, tipo, utc(storico), tuple(sorted(oggetti.get("item", ()))), oggetto))
+            legami = tuple(sorted(
+                (oid, tipi_oggetto[oid], qualifica)
+                for qualifica, ids in oggetti.items() for oid in ids
+            ))
+            articoli = tuple(sorted(oggetti.get("item", ()))) if ruolo else ()
+            eventi.append(Evento(evento, tipo, utc(storico), articoli, oggetto, legami))
 
     tipi_eventi = {evento.id: evento.tipo for evento in eventi}
     registro = {eid: tipo for eid, tipo in db.execute(f"SELECT ocel_id, ocel_type FROM {schema}[event]")}

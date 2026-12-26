@@ -52,7 +52,7 @@ su localhost, autenticazione Windows e Microsoft ODBC Driver 18 for SQL Server.
 La prima importazione richiede lo schema dbo vuoto in OCEL_SOURCE.
 Lo script conserva gli offset dei timestamp e confronta tutte le righe con
 SQLite prima di confermare la transazione. Una nuova esecuzione verifica
-la copia esistente. LOGISTICS_DWH è riservato alle pipeline successive.
+la copia esistente. LOGISTICS_DWH ospita il RAW del replay.
 
 Il dataset v3 contiene 23 tabelle e 258.171 righe complessive, con
 21.008 eventi di 11 tipi e 2.000 ordini. Per controllare i conteggi in SSMS
@@ -71,6 +71,12 @@ Per ripetere una prova sulla sorgente SQLite originale aggiungi
 `--database data/order-management.sqlite` al comando di avvio.
 La sorgente predefinita è SQL Server anche per le prove di latenza, raffica e
 riordino. In questa fase l'archivio dei risultati e il consuntivo usano SQLite.
+
+Per aggiungere il [consumer RAW continuo](docs/modello-raw.md) esegui
+
+~~~powershell
+.\.venv\Scripts\python.exe .\replay_distribuito.py --raw
+~~~
 
 Il riproduttore invia il tratto del 20 febbraio 2024 dalle 15:00 alle 17:00 UTC
 a entrambi i percorsi attraverso il broker. A 60×, con la velocità di

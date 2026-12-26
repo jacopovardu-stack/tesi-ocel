@@ -8,12 +8,14 @@ import sys
 import time
 from bisect import bisect_left
 from collections import deque
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timedelta, timezone
+from itertools import batched
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from broker_ocel import EVENT_DRIVEN, MICRO_BATCH, MS, RitardoTrasporto, richiesta
+from broker_ocel import EVENT_DRIVEN, MICRO_BATCH, MS, RAW, RitardoTrasporto, richiesta
+from contesto_ocel import Contesto, carica_contesto
 from replay_ocel import (
     NS, Evento, Motore, leggi_eventi, movimenti_eccezioni, normalizza_stati, numero_positivo, utc, valori_stato,
 )
@@ -172,10 +174,12 @@ def ora_utc():
     return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
-def carica_sorgente(database):
+@contextmanager
+def apri_sorgente(database):
     if database is not None:
         with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-            return leggi_eventi(db)
+            yield db
+        return
 
     try:
         import pyodbc
@@ -184,26 +188,38 @@ def carica_sorgente(database):
         raise RuntimeError("Installa le dipendenze con python -m pip install -r requirements.txt") from errore
     try:
         with closing(pyodbc.connect(CONNESSIONE, readonly=True, timeout=8)) as db:
-            return leggi_eventi(db, sql_server=True)
+            yield db
     except pyodbc.Error as errore:
         raise RuntimeError(f"Lettura di localhost/OCEL_SOURCE fallita: {errore}") from errore
 
 
-def piano_log(database):
-    eventi = carica_sorgente(database)
+def prepara_replay(database, raw):
     fine = ora_log(DURATA_NS)
-    un_microsecondo = timedelta(microseconds=1)
-    return [
-        (((evento.storico - INIZIO) // un_microsecondo) * 1_000 // FATTORE_REPLAY, evento)
-        for evento in eventi if evento.storico < fine
-    ]
+    with apri_sorgente(database) as db:
+        eventi = leggi_eventi(db, sql_server=database is None)
+        piano = [(tempo_replay(e.storico), e) for e in eventi if e.storico < fine]
+        contesto = carica_contesto(db, piano, fine, sql_server=database is None) if raw else Contesto()
+    return piano, contesto
 
 
-def codifica(emissione, evento):
-    return {
+def tempo_replay(istante):
+    return ((istante - INIZIO) // timedelta(microseconds=1)) * 1_000 // FATTORE_REPLAY
+
+
+def piano_log(database):
+    return prepara_replay(database, False)[0]
+
+
+def codifica(emissione, evento, contesto=None):
+    messaggio = {
         "evento": evento.id, "tipo": evento.tipo, "storico_utc": evento.storico.isoformat(),
         "oggetto": evento.oggetto, "articoli": sorted(evento.articoli), "emissione_ns": emissione,
+        "relazioni": evento.relazioni,
     }
+    if contesto:
+        messaggio["attributi"] = contesto.attributi.get(evento.id, [])
+        messaggio["legami"] = contesto.legami.get(evento.id, [])
+    return messaggio
 
 
 def applica(motore, messaggio):
@@ -228,11 +244,15 @@ def invia_al_broker(indirizzo, invii):
 
 
 def produci(args):
-    piano = piano_log(args.database)
-    storico = [codifica(tempo, evento) for tempo, evento in piano if tempo < 0]
+    piano, contesto = prepara_replay(args.database, args.raw)
+    storico = [codifica(tempo, evento, contesto) for tempo, evento in piano if tempo < 0]
     arrivi = deque((tempo, evento) for tempo, evento in piano if tempo >= 0)
-    posizione = richiesta(args.broker, "/messaggi", [*storico, {"chiusura_ns": 0}])
-    scadenza = time.monotonic() + 30
+    for blocco in batched(storico, 500):
+        richiesta(args.broker, "/messaggi", blocco)
+    passati = [r for t, r in contesto.autonomi if t < INIZIO]
+    autonomi = deque((tempo_replay(t), r) for t, r in contesto.autonomi if t >= INIZIO)
+    posizione = richiesta(args.broker, "/messaggi", [{"chiusura_ns": 0, "attributi": passati}])
+    scadenza = time.monotonic() + 90
     while not richiesta(args.broker, f"/pronti/{posizione}"):
         if time.monotonic() >= scadenza:
             raise RuntimeError("I consumer non hanno confermato il precaricamento.")
@@ -242,17 +262,22 @@ def produci(args):
         finestra = []
         while arrivi and arrivi[0][0] < fine:
             tempo, evento = arrivi.popleft()
-            finestra.append((inizio + round(tempo / args.velocita), codifica(tempo, evento)))
+            finestra.append((inizio + round(tempo / args.velocita), codifica(tempo, evento, contesto)))
         numero_raffica = EVENTI_RAFFICA if args.invia_raffica and fine == FINESTRA_NS else 0
         separazione = len(finestra) - numero_raffica
         if separazione < 0:
             raise ValueError("La prima finestra non contiene abbastanza eventi per la raffica.")
-        for invio in finestra[:separazione]:
-            invia_al_broker(args.broker, [invio])
+        gruppi = [[invio] for invio in finestra[:separazione]]
         if numero_raffica:
-            invia_al_broker(args.broker, finestra[separazione:])
-            print(f"[Produttore] Inviati {numero_raffica} eventi insieme, prima della chiusura delle "
-                  f"{ora_log(fine):%H:%M} UTC.")
+            gruppi.append(finestra[separazione:])
+        while autonomi and autonomi[0][0] < fine:
+            tempo, riga = autonomi.popleft()
+            gruppi.append([(inizio + round(tempo / args.velocita), {"attributi": [riga]})])
+        for gruppo in sorted(gruppi, key=lambda g: g[-1][0]):
+            invia_al_broker(args.broker, gruppo)
+            if len(gruppo) > 1:
+                print(f"[Produttore] Inviati {len(gruppo)} eventi insieme, prima della chiusura delle "
+                      f"{ora_log(fine):%H:%M} UTC.")
         invia_al_broker(args.broker, [(inizio + round(fine / args.velocita), {"chiusura_ns": fine})])
 
 
@@ -343,7 +368,8 @@ def consuma_finestre(args, db):
             continue
         if any(m["posizione"] != i for i, m in enumerate(lotto, posizione + 1)):
             raise ValueError("Il broker ha consegnato un lotto con posizioni di sorgente non contigue.")
-        *messaggi, confine = lotto
+        confine = lotto[-1]
+        messaggi = [m for m in lotto if "evento" in m]
         chiusura = confine["chiusura_ns"]
         stati = {}
         for messaggio in messaggi:
@@ -366,7 +392,8 @@ def consuma_finestre(args, db):
         if chiusura:
             pubblicazione = time.perf_counter_ns()
             misure.extend(
-                misura(args.run_id, MICRO_BATCH, messaggio, ricezione, pubblicazione) for messaggio in lotto
+                misura(args.run_id, MICRO_BATCH, messaggio, ricezione, pubblicazione)
+                for messaggio in (*messaggi, confine)
             )
             print(f"[Micro-batch] {ora_log(chiusura):%H:%M} UTC | "
                   f"{len(messaggi)} eventi nel lotto, {len(stati)} ordini aggiornati")
@@ -377,7 +404,7 @@ def consuma_finestre(args, db):
             return misure
 
 
-def verifica(archivio, run_id, piano):
+def verifica(archivio, run_id, piano, aggiornamenti=0):
     tempi = [tempo for tempo, _ in piano]
     dal = bisect_left(tempi, 0)
     attesi = [
@@ -388,7 +415,7 @@ def verifica(archivio, run_id, piano):
         SELECT evento, tipo, storico_utc, emissione_ns, chiusura_ns
         FROM eventi_micro_batch WHERE run_id = ? ORDER BY posizione
     """, (run_id,)).fetchall()
-    posizione_finale = len(piano) + 1 + DURATA_NS // FINESTRA_NS
+    posizione_finale = len(piano) + aggiornamenti + 1 + DURATA_NS // FINESTRA_NS
     cursori = dict(archivio.execute("SELECT percorso, posizione FROM avanzamento WHERE run_id = ?", (run_id,)))
     if acquisiti != attesi or cursori != {EVENT_DRIVEN: posizione_finale, MICRO_BATCH: posizione_finale}:
         raise ValueError("Il registro periodico o le posizioni dei consumer divergono dalla sorgente.")
@@ -467,6 +494,8 @@ def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, *, ritardo, raffic
             python, "-u", str(percorso.with_name("broker_ocel.py")), "--seme", str(args.seme),
             "--servizio-ms", *map(str, servizio_ms),
         ]
+        if args.raw:
+            comando_broker.append("--raw")
         if ritardo:
             comando_broker.extend(("--trattieni", ritardo.evento, str(ritardo.confine_ns), str(ritardo.attesa_ms)))
         broker = subprocess.Popen(comando_broker, stdout=subprocess.PIPE, text=True)
@@ -482,6 +511,13 @@ def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, *, ritardo, raffic
         ]
         file_misure = {ruolo: cartella_misure / f"{ruolo}.json" for ruolo in (EVENT_DRIVEN, MICRO_BATCH)}
         processi = {}
+        if args.raw:
+            processo_raw = subprocess.Popen([
+                sys.executable, "-u", str(percorso), "--broker", indirizzo,
+                "--run-id", str(run_id), "--ruolo", RAW,
+            ])
+            risorse.callback(termina, processo_raw)
+            processi[RAW] = processo_raw
         for ruolo, file in file_misure.items():
             processo = subprocess.Popen([*comando, "--ruolo", ruolo, "--file-misure", str(file)])
             risorse.callback(termina, processo)
@@ -491,6 +527,8 @@ def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, *, ritardo, raffic
                               "--broker", indirizzo, "--velocita", str(args.velocita)]
         if args.database is not None:
             comando_produttore.extend(["--database", str(args.database)])
+        if args.raw:
+            comando_produttore.append("--raw")
         if raffica:
             comando_produttore.append("--invia-raffica")
         prod = subprocess.Popen(comando_produttore)
@@ -604,7 +642,10 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
                     posizione_arrivo, ritardo_trasporto_ns, inizio_elaborazione_ns
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, misure)
-        verifica(db, run_id, piano)
+        verifica(db, run_id, piano, sum(t >= INIZIO for t, _ in args.contesto.autonomi))
+        if args.raw:
+            from raw_ocel import verifica_raw
+            verifica_raw(run_id, piano, args.contesto)
         if ritardo:
             verifica_riordino(db, run_id, ritardo)
         if raffica:
@@ -653,7 +694,7 @@ def avvia(args):
         if args.archivio == args.database or (args.archivio.exists() and args.database.samefile(args.archivio)):
             raise ValueError("Il database OCEL e l'archivio operativo devono essere distinti.")
     print(f"Sorgente: {args.database or 'SQL Server localhost/OCEL_SOURCE'}", flush=True)
-    piano = piano_log(args.database)
+    piano, args.contesto = prepara_replay(args.database, args.raw)
     if args.confronta_raffica and sum(0 <= t < FINESTRA_NS for t, _ in piano) < EVENTI_RAFFICA:
         raise ValueError(f"La prima finestra deve contenere almeno {EVENTI_RAFFICA} eventi per la prova.")
     ritardo = RITARDO_DEMO if args.fuori_ordine else None
@@ -693,7 +734,8 @@ def main():
     scenari.add_argument("--fuori-ordine", action="store_true",
                          help="Ritarda il tentativo di consegna fallito oltre il marcatore delle 16:00 UTC.")
     parser.add_argument("--seme", type=int, default=42, help="Seme dei tempi di servizio simulati (default 42).")
-    parser.add_argument("--ruolo", choices=("produttore", EVENT_DRIVEN, MICRO_BATCH), help=argparse.SUPPRESS)
+    parser.add_argument("--raw", action="store_true", help="Acquisizione continua in LOGISTICS_DWH.raw.")
+    parser.add_argument("--ruolo", choices=("produttore", EVENT_DRIVEN, MICRO_BATCH, RAW), help=argparse.SUPPRESS)
     parser.add_argument("--broker", help=argparse.SUPPRESS)
     parser.add_argument("--run-id", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--file-misure", type=Path, help=argparse.SUPPRESS)
@@ -704,6 +746,9 @@ def main():
             avvia(args)
         elif args.ruolo == "produttore":
             produci(args)
+        elif args.ruolo == RAW:
+            from raw_ocel import consuma
+            consuma(args.broker, args.run_id, DURATA_NS)
         else:
             consuma = consuma_eventi if args.ruolo == EVENT_DRIVEN else consuma_finestre
             with closing(apri_archivio(args.archivio)) as db:
