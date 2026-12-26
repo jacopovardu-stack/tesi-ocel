@@ -97,6 +97,12 @@ WHERE run_id = @run_id AND item_id = 'i-886960';
 
 Il replay crea le [tabelle di destinazione](../sql/crea_replay.sql) al primo avvio. Alla fine confronta i 20 eventi dei lotti con la sorgente. Un [ricalcolo SQL in memoria](../sql/sqlite/verifica_replay.sql) verifica gli stati a ogni chiusura e gli 8 movimenti. Al termine gli ordini osservati sono 1.807.
 
+## Recuperare OPS dopo un errore
+
+Se la prova termina in stato `errore` o `interrotta`, apri [recupera_ops.sql](../sql/recupera_ops.sql) in SSMS, sostituisci `NULL` con il numero dell'esecuzione e premi **F5**. Le due procedure aggiornano gli episodi usando solo gli eventi RAW già confermati. Se una fallisce, entrambe le modifiche vengono annullate.
+
+Il recupero lascia invariati stato della prova, registro, lotti e misure. Per ottenere un esperimento completo avvia un nuovo replay.
+
 ## Come leggere i tempi
 
 - **Tempo storico.** È la data dell'evento nel dataset. Determina a quale finestra appartiene.
