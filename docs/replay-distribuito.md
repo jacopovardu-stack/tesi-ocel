@@ -99,6 +99,8 @@ Il replay crea le [tabelle di destinazione](../sql/crea_replay.sql) al primo avv
 
 ## Recuperare OPS dopo un errore
 
+Per il collaudo esegui lo script intero lasciando `@run_id = NULL`. Lo script copia tre eventi della demo in una prova temporanea, ricostruisce due episodi, ripete il recupero e verifica che non ci siano duplicati. Il rollback finale elimina le righe della prova. I contatori IDENTITY possono avanzare.
+
 Se la prova termina in stato `errore` o `interrotta`, apri [recupera_ops.sql](../sql/recupera_ops.sql) in SSMS, sostituisci `NULL` con il numero dell'esecuzione e premi **F5**. Le due procedure aggiornano gli episodi usando solo gli eventi RAW già confermati. Se una fallisce, entrambe le modifiche vengono annullate.
 
 Il recupero lascia invariati stato della prova, registro, lotti e misure. Per ottenere un esperimento completo avvia un nuovo replay.
