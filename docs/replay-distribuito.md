@@ -7,7 +7,8 @@ Esegui il comando dal terminale di VS Code aperto nella cartella della repositor
 .\.venv\Scripts\python.exe .\replay_distribuito.py
 ```
 
-Il terminale indica la sorgente, l'indirizzo del broker e i PID dei quattro processi.
+Il terminale indica la sorgente, l'indirizzo del broker e i PID dei processi.
+Con `--raw` si aggiunge il [consumer RAW](modello-raw.md) per SQL Server.
 Il replay legge le tabelle di `localhost/OCEL_SOURCE` in sola lettura con
 autenticazione Windows. Se la connessione fallisce, la prova si interrompe.
 Per usare esplicitamente il file originale aggiungi `--database data/order-management.sqlite`.

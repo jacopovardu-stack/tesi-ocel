@@ -1,13 +1,15 @@
 """Mostra gli avvisi logistici immediati e il registro periodico degli eventi OCEL."""
 
+import argparse
 import sqlite3
 import time
 from collections import deque
 from contextlib import closing
 from datetime import datetime, timezone
+from pathlib import Path
 
 from replay_distribuito import DURATA_NS, FATTORE_REPLAY, FINESTRA_NS, INIZIO, ora_log
-from replay_ocel import CONSEGNA, FALLIMENTO, NS, Motore, carica
+from replay_ocel import CONSEGNA, FALLIMENTO, NS, Motore, carica, numero_positivo
 
 
 NUMERO_FINESTRE = DURATA_NS // FINESTRA_NS
@@ -188,7 +190,7 @@ class Flusso:
             self.db.close()
 
 
-def interfaccia_flusso(database, cartella, genitore=None, *, velocita_schermo=VELOCITA_SCHERMO_FLUSSO):
+def interfaccia_flusso(database, cartella, *, velocita_schermo=VELOCITA_SCHERMO_FLUSSO):
     import tkinter as tk
     from tkinter import ttk
 
@@ -201,7 +203,7 @@ def interfaccia_flusso(database, cartella, genitore=None, *, velocita_schermo=VE
 
     class Riproduzione:
         def __init__(self):
-            self.root = tk.Toplevel(genitore) if genitore is not None else tk.Tk()
+            self.root = tk.Tk()
             self.root.title("Replay OCEL | Avvisi e micro-batch")
             self.root.geometry("1220x710")
             self.root.minsize(1000, 620)
@@ -418,6 +420,15 @@ def interfaccia_flusso(database, cartella, genitore=None, *, velocita_schermo=VE
             except sqlite3.Error as errore:
                 print(f"Chiusura esecuzione: {errore}")
 
-    finestra = Riproduzione().root
-    if genitore is None:
-        finestra.mainloop()
+    Riproduzione().root.mainloop()
+
+
+if __name__ == "__main__":
+    radice = Path(__file__).resolve().parents[1]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--database", type=Path, default=radice / "data/order-management.sqlite")
+    parser.add_argument("--cartella-output", type=Path, default=radice / "output_demo_sqlite")
+    parser.add_argument("--velocita-schermo", type=numero_positivo, default=VELOCITA_SCHERMO_FLUSSO)
+    parser.add_argument("--flusso", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    interfaccia_flusso(args.database, args.cartella_output, velocita_schermo=args.velocita_schermo)

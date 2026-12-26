@@ -206,10 +206,6 @@ def tempo_replay(istante):
     return ((istante - INIZIO) // timedelta(microseconds=1)) * 1_000 // FATTORE_REPLAY
 
 
-def piano_log(database):
-    return prepara_replay(database, False)[0]
-
-
 def codifica(emissione, evento, contesto=None):
     messaggio = {
         "evento": evento.id, "tipo": evento.tipo, "storico_utc": evento.storico.isoformat(),

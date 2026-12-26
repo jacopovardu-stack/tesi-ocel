@@ -141,39 +141,9 @@ su un solo host.
 
 ## Dimostrazione grafica con scritture SQLite
 
-Su Windows fai doppio clic su `collaudi/Avvia_demo_SQL.cmd` e premi **Avvia replay**.
-Ogni avvio crea un database in `output_demo_sqlite`, con le tabelle
-`stato_event_driven` e `stato_micro_batch`. A sinistra lo stato viene scritto
-all'emissione dell'evento. A destra la scrittura avviene a chiusura finestra,
-con un solo stato per ordine per finestra. La demo mostra anche le chiusure
-senza righe per l'ordine selezionato e indica quante finestre intermedie salta
-a schermo. Le tabelle vengono rilette da SQLite dopo il commit.
-
-Scegli **Finestre diverse** per l'ordine `o-990018` o **Stessa finestra** per
-`o-991728`. Nel secondo caso l'eccezione si apre e si chiude nella stessa
-finestra virtuale. L'event-driven mostra entrambi i cambiamenti e il
-micro-batch scrive lo stato completo a fine finestra. Con **Pausa** puoi fermarti
-dopo l'apertura e con **Copia percorso** puoi aprire direttamente il database.
-
-Il timestamp storico è in UTC. **Visibile a T** usa il clock virtuale dal
-primo evento dell'intero log, come `emissione_clock_ns` e `visibilita_clock_ns`
-in SQLite. `emissione_replay_s` e `visibilita_replay_s` usano come origine il
-primo evento mostrato. Il ritardo è la differenza tra visibilità ed emissione.
-`scrittura_utc` è l'ora a cui la demo esegue l'INSERT. Il confronto usa finestre
-di 60 secondi virtuali, con attese accorciate per la presentazione.
-
-```sql
-SELECT * FROM stato_event_driven ORDER BY visibilita_replay_s;
-SELECT * FROM stato_micro_batch ORDER BY visibilita_replay_s;
-```
-
-### Flusso a finestre di 60 secondi
-
-Premi **Flusso 60 s** nella demo grafica o aprilo direttamente da PowerShell.
-
-```powershell
-.\collaudi\Avvia_demo_SQL.cmd --flusso
-```
+Avvia la demo con un doppio clic su `collaudi/Avvia_demo_SQL.cmd`.
+Questa simulazione locale usa SQLite. Per osservare il consumer che
+scrive in SQL Server segui la [guida al RAW](modello-raw.md).
 
 La finestra riproduce i 20 eventi del log dalle 15:00 alle 17:00 UTC del
 20 febbraio 2024. Un'ora storica equivale a 60 secondi sul clock del replay.
