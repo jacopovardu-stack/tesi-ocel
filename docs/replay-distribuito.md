@@ -10,6 +10,37 @@ Dopo la [configurazione iniziale](../README.md#avvio-rapido-su-windows), esegui 
 
 Il produttore legge `OCEL_SOURCE` e precarica 18.789 eventi precedenti alle 15:00 UTC del 20 febbraio 2024. Questo permette di ricostruire gli ordini già in corso. Il broker HTTP conserva i messaggi in memoria su `127.0.0.1`. Con `--raw` il consumer event-driven gestisce sia la [registrazione continua](modello-raw.md) sia gli episodi OPS. Il micro-batch ha una posizione indipendente nel broker.
 
+## Scegliere il periodo e i lotti
+
+Per confrontare le stesse due ore con finestre da mezz'ora, esegui da PowerShell
+
+```powershell
+.\.venv\Scripts\python.exe .\replay_distribuito.py --raw --inizio 2024-02-20T15:00:00Z --fine 2024-02-20T17:00:00Z --finestra-minuti 30 --velocita 2
+```
+
+Il risultato atteso è di 2, 11, 5 e 2 eventi nei quattro lotti. La durata nominale resta di un minuto. Per isolare l'effetto della finestra mantieni invariati periodo, velocità e profilo del broker.
+
+| Parametro | Significato | Predefinito |
+| --- | --- | --- |
+| `--inizio` | Primo istante incluso, preceduto dal precaricamento | 20 febbraio 2024, 15 UTC |
+| `--fine` | Primo istante escluso | 20 febbraio 2024, 17 UTC |
+| `--finestra-minuti` | Minuti storici per lotto, intero positivo | 60 |
+| `--velocita` | Accelerazione aggiuntiva rispetto a 60× | 2 |
+| `--servizio-ms MIN MAX` | Intervallo uniforme del servizio FIFO in millisecondi reali | 0–0 nella prova semplice, 350–850 nelle prove con coda |
+| `--seme` | Seme del generatore dei tempi | 42 |
+
+Usa date ISO 8601 con fuso esplicito e secondi interi. Le finestre partono dall'inizio scelto. Un evento sul confine passa al lotto successivo. L'ultimo lotto chiude alla fine richiesta anche quando è più corto. Sono ammessi lotti vuoti, purché il periodo contenga almeno un evento.
+
+Per una settimana simulata con finestre orarie e 168 secondi nominali, oltre a precaricamento, eventuali attese e verifiche, usa
+
+```powershell
+.\.venv\Scripts\python.exe .\replay_distribuito.py --raw --inizio 2024-02-20T15:00:00Z --fine 2024-02-27T15:00:00Z --velocita 60
+```
+
+La prova fuori ordine richiede che il fallimento e la consegna di `p-660995` ricadano nella stessa finestra e non accetta `--servizio-ms`. La raffica richiede almeno dieci eventi nella prima finestra. Con `--confronta-latenza` il servizio personalizzato si applica alla seconda esecuzione, con `--confronta-raffica` a entrambe.
+
+I conteggi e gli orari riportati nelle sezioni successive si riferiscono alla demo predefinita.
+
 ## Osservare la prova in SSMS
 
 Apri `LOGISTICS_DWH` e segui l'ordine `o-991728`. Il collo `p-660995` contiene articoli di quattro ordini. Ogni apertura genera quindi quattro righe nel registro e la chiusura ne genera altre quattro.

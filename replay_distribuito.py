@@ -1,4 +1,4 @@
-"""Avvia produttore, broker e consumer indipendenti sul tratto dimostrativo OCEL."""
+"""Avvia produttore, broker e consumer indipendenti su un intervallo del log OCEL."""
 
 import argparse
 import json
@@ -25,21 +25,54 @@ from ocel.motore import (
 )
 
 
-INIZIO = datetime(2024, 2, 20, 15, tzinfo=timezone.utc)
+INIZIO_DEMO = datetime(2024, 2, 20, 15, tzinfo=timezone.utc)
 FATTORE_REPLAY = 60
-FINESTRA_NS = 60 * NS
-DURATA_NS = 2 * FINESTRA_NS
+FINE_DEMO = INIZIO_DEMO + timedelta(hours=2)
 ORDINE_DEMO = "o-991728"
 CONSEGNA_DEMO = "deliver_p-660995"
 SQLITE = SQL / "sqlite"
 SERVIZIO_BASE_MS = (0, 0)
 SERVIZIO_CODA_MS = (350, 850)
 EVENTI_RAFFICA = 10
-RITARDO_DEMO = RitardoTrasporto("fail_p-660995_273", FINESTRA_NS, 2000)
+FALLIMENTO_DEMO = "fail_p-660995_273"
+
+
+def data_utc(testo):
+    istante = datetime.fromisoformat(testo)
+    if istante.tzinfo is None or istante.microsecond:
+        raise argparse.ArgumentTypeError("usare ISO 8601 con fuso e secondi interi, es. 2024-02-20T15:00:00Z")
+    return istante.astimezone(timezone.utc)
+
+
+def configura(args):
+    # Ogni processo esegue un solo piano temporale, condiviso tramite la CLI.
+    global INIZIO, FINESTRA_NS, DURATA_NS
+    if args.fine <= args.inizio or args.finestra_minuti <= 0:
+        raise ValueError("La fine deve seguire l'inizio e la finestra deve essere positiva.")
+    if args.servizio_ms is not None:
+        minimo, massimo = args.servizio_ms
+        if not 0 <= minimo <= massimo or args.fuori_ordine:
+            raise ValueError("Usare 0 <= MIN <= MAX senza --fuori-ordine.")
+    INIZIO = args.inizio
+    FINESTRA_NS = args.finestra_minuti * NS
+    DURATA_NS = tempo_replay(args.fine)
+
+
+def chiusura_evento(tempo):
+    return min((tempo // FINESTRA_NS + 1) * FINESTRA_NS, DURATA_NS)
+
+
+def numero_finestre():
+    return (DURATA_NS + FINESTRA_NS - 1) // FINESTRA_NS
+
+
+def chiusure():
+    yield from range(FINESTRA_NS, DURATA_NS, FINESTRA_NS)
+    yield DURATA_NS
 
 
 def ora_log(istante_ns):
-    return INIZIO + timedelta(microseconds=istante_ns * FATTORE_REPLAY // 1_000)
+    return INIZIO + timedelta(microseconds=(istante_ns * FATTORE_REPLAY + 500) // 1_000)
 
 
 def ora_utc():
@@ -112,14 +145,14 @@ def produci(args):
     while not richiesta(args.broker, f"/pronti/{posizione}"):
         if time.monotonic() >= scadenza:
             raise RuntimeError("I consumer non hanno confermato il precaricamento.")
-    print(f"[Produttore] Precaricati {len(storico)} eventi. Replay da {INIZIO:%H:%M} UTC.")
+    print(f"[Produttore] Precaricati {len(storico)} eventi. Replay da {INIZIO:%Y-%m-%d %H:%M:%S} UTC.")
     inizio = time.perf_counter_ns()
-    for fine in range(FINESTRA_NS, DURATA_NS + 1, FINESTRA_NS):
+    for fine in chiusure():
         finestra = []
         while arrivi and arrivi[0][0] < fine:
             tempo, evento = arrivi.popleft()
             finestra.append((inizio + round(tempo / args.velocita), codifica(tempo, evento, contesto)))
-        numero_raffica = EVENTI_RAFFICA if args.invia_raffica and fine == FINESTRA_NS else 0
+        numero_raffica = EVENTI_RAFFICA if args.invia_raffica and fine == chiusura_evento(0) else 0
         separazione = len(finestra) - numero_raffica
         if separazione < 0:
             raise ValueError("La prima finestra non contiene abbastanza eventi per la raffica.")
@@ -146,7 +179,7 @@ def avanza(db, run_id, percorso, posizione):
 def misura(run_id, percorso, messaggio, ricezione, pubblicazione, inizio_elaborazione=None):
     chiusura = messaggio.get("chiusura_ns")
     if chiusura is None:
-        chiusura = (messaggio["emissione_ns"] // FINESTRA_NS + 1) * FINESTRA_NS
+        chiusura = chiusura_evento(messaggio["emissione_ns"])
     return (
         run_id, percorso, messaggio["posizione"], messaggio.get("evento"), chiusura,
         messaggio["pianificato_ns"], messaggio["invio_ns"], messaggio["ingresso_broker_ns"],
@@ -270,10 +303,11 @@ def consuma_finestre(args, db):
             db.execute("INSERT INTO replay.finestre_micro_batch VALUES (?, ?, ?, ?, ?, ?)", (
                 args.run_id, chiusura, posizione, len(messaggi), len(stati), ora_utc(),
             ))
-            db.cursor().executemany("INSERT INTO replay.stato_micro_batch VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (
-                (args.run_id, chiusura, ordine, *stato) for ordine, stato in stati.items()
-            ))
-            if chiusura:
+            if stati:
+                db.cursor().executemany("INSERT INTO replay.stato_micro_batch VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (
+                    (args.run_id, chiusura, ordine, *stato) for ordine, stato in stati.items()
+                ))
+            if chiusura and messaggi:
                 db.cursor().executemany("INSERT INTO replay.eventi_micro_batch VALUES (?, ?, ?, ?, ?, ?, ?)", (
                     (args.run_id, chiusura, m["posizione"], m["evento"], m["tipo"], m["storico_utc"], m["emissione_ns"])
                     for m in messaggi
@@ -285,7 +319,7 @@ def consuma_finestre(args, db):
                 misura(args.run_id, MICRO_BATCH, messaggio, ricezione, pubblicazione)
                 for messaggio in (*messaggi, confine)
             )
-            print(f"[Micro-batch] {ora_log(chiusura):%H:%M} UTC | "
+            print(f"[Micro-batch] {ora_log(chiusura):%Y-%m-%d %H:%M:%S} UTC | "
                   f"{len(messaggi)} eventi nel lotto, {len(stati)} ordini aggiornati")
         if ORDINE_DEMO in stati:
             previsti, consegnati, *_ = stati[ORDINE_DEMO]
@@ -298,7 +332,7 @@ def verifica(archivio, run_id, piano, aggiornamenti=0, *, con_ops=False):
     tempi = [tempo for tempo, _ in piano]
     dal = bisect_left(tempi, 0)
     attesi = [
-        (e.id, e.tipo, e.storico.isoformat(), t, (t // FINESTRA_NS + 1) * FINESTRA_NS)
+        (e.id, e.tipo, e.storico.isoformat(), t, chiusura_evento(t))
         for t, e in piano[dal:]
     ]
     acquisiti = archivio.execute("""
@@ -306,7 +340,7 @@ def verifica(archivio, run_id, piano, aggiornamenti=0, *, con_ops=False):
                emissione_ns, chiusura_ns
         FROM replay.eventi_micro_batch WHERE run_id = ? ORDER BY posizione
     """, (run_id,)).fetchall()
-    posizione_finale = len(piano) + aggiornamenti + 1 + DURATA_NS // FINESTRA_NS
+    posizione_finale = len(piano) + aggiornamenti + 1 + numero_finestre()
     cursori = dict(archivio.execute("SELECT percorso, posizione FROM replay.avanzamento WHERE run_id = ?", (run_id,)))
     if [tuple(r) for r in acquisiti] != attesi or cursori != {EVENT_DRIVEN: posizione_finale, MICRO_BATCH: posizione_finale}:
         raise ValueError("Il registro periodico o le posizioni dei consumer divergono dalla sorgente.")
@@ -318,7 +352,7 @@ def verifica(archivio, run_id, piano, aggiornamenti=0, *, con_ops=False):
             for i, (_, e) in enumerate(piano, 1)
         ))
         stati = {}
-        for chiusura in range(0, DURATA_NS + 1, FINESTRA_NS):
+        for chiusura in (0, *chiusure()):
             sql.execute("UPDATE taglio SET posizione = ?", (bisect_left(tempi, chiusura),))
             stati.update({r[0]: r[1:] for r in archivio.execute("""
                 SELECT ordine, previsti, consegnati, colli,
@@ -350,7 +384,7 @@ def verifica(archivio, run_id, piano, aggiornamenti=0, *, con_ops=False):
     if misurati != pubblicati:
         raise ValueError("Le latenze registrate divergono dagli eventi pubblicati.")
     eventi_avvisati = len(pubblicati)
-    finestre = DURATA_NS // FINESTRA_NS
+    finestre = numero_finestre()
     if (misure.get(EVENT_DRIVEN, (0, 0, 0)) != (len(attesi), 0, eventi_avvisati)
             or misure.get(MICRO_BATCH) != (len(attesi), finestre, len(attesi) + finestre)):
         raise ValueError("Le misure sono incomplete per gli eventi, i lotti o le pubblicazioni.")
@@ -406,7 +440,9 @@ def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, *, ritardo, raffic
         indirizzo = broker.stdout.readline().strip()
         if not indirizzo.startswith("http://127.0.0.1:"):
             raise RuntimeError("Il broker non ha comunicato il proprio indirizzo.")
-        comando = [sys.executable, "-u", str(percorso), "--broker", indirizzo]
+        comando = [sys.executable, "-u", str(percorso), "--broker", indirizzo,
+                   "--inizio", args.inizio.isoformat(), "--fine", args.fine.isoformat(),
+                   "--finestra-minuti", str(args.finestra_minuti)]
         file_misure = {ruolo: cartella_misure / f"{ruolo}.json" for ruolo in (EVENT_DRIVEN, MICRO_BATCH)}
         processi = {}
         for ruolo, file in file_misure.items():
@@ -479,7 +515,7 @@ def verifica_raffica(db, run_id, riferimento_run_id):
         SELECT invio_ns, ingresso_broker_ns FROM replay.misure_latenza
         WHERE run_id = ? AND percorso = ? AND chiusura_ns = ? AND evento IS NOT NULL
         ORDER BY posizione DESC OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY
-    """, (run_id, EVENT_DRIVEN, FINESTRA_NS, EVENTI_RAFFICA)).fetchall()
+    """, (run_id, EVENT_DRIVEN, chiusura_evento(0), EVENTI_RAFFICA)).fetchall()
     if len(invii) != EVENTI_RAFFICA or len({tuple(r) for r in invii}) != 1:
         raise ValueError("Le misure non confermano un unico invio e ingresso al broker per tutta la raffica.")
     riferimento, raffica = [
@@ -511,12 +547,14 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
             db.execute("INSERT INTO replay.profili_riordino VALUES (?, ?, ?, ?)",
                        (run_id, ritardo.evento, ritardo.confine_ns, ritardo.attesa_ms))
         if raffica:
-            db.execute("INSERT INTO replay.profili_raffica VALUES (?, ?, ?)", (run_id, FINESTRA_NS, EVENTI_RAFFICA))
+            db.execute("INSERT INTO replay.profili_raffica VALUES (?, ?, ?)", (run_id, chiusura_evento(0), EVENTI_RAFFICA))
     stato = "errore"
     try:
         print(f"Esecuzione {run_id} | LOGISTICS_DWH.replay")
-        print(f"Replay {FATTORE_REPLAY}x. Ogni ora del log dura "
-              f"{FINESTRA_NS / NS / args.velocita:g} secondi a schermo.", flush=True)
+        print(f"Replay {FATTORE_REPLAY}x | {INIZIO:%Y-%m-%d %H:%M:%S} - "
+              f"{args.fine:%Y-%m-%d %H:%M:%S} UTC | {numero_finestre()} finestre "
+              f"da {args.finestra_minuti} min | durata nominale "
+              f"{DURATA_NS / NS / args.velocita:g} s", flush=True)
         if servizio_ms[1]:
             print(f"[Broker] Coda FIFO con servizio {servizio_ms[0]}-{servizio_ms[1]} ms per evento "
                   f"e seme {args.seme}.", flush=True)
@@ -577,15 +615,23 @@ def stampa_confronto(db, prove):
             SELECT chiusura_ns, pianificato_a_pubblicazione_ms FROM replay.latenze_replay
             WHERE run_id = ? AND percorso = ? AND evento IS NULL ORDER BY chiusura_ns
         """, (run_id, MICRO_BATCH)):
-            print(f"  lotto delle {ora_log(chiusura):%H:%M} UTC pubblicato {ritardo:.0f} ms dopo il confine previsto")
+            print(f"  lotto delle {ora_log(chiusura):%Y-%m-%d %H:%M:%S} UTC pubblicato {ritardo:.0f} ms dopo il confine previsto")
 
 
 def avvia(args):
     print("Sorgente: SQL Server localhost/OCEL_SOURCE", flush=True)
     piano, args.contesto = prepara_replay(args.raw)
+    servizio = args.servizio_ms or SERVIZIO_CODA_MS
+    if not any(t >= 0 for t, _ in piano):
+        raise ValueError("Nessun evento nel periodo selezionato.")
     if args.confronta_raffica and sum(0 <= t < FINESTRA_NS for t, _ in piano) < EVENTI_RAFFICA:
         raise ValueError(f"La prima finestra deve contenere almeno {EVENTI_RAFFICA} eventi per la prova.")
-    ritardo = RITARDO_DEMO if args.fuori_ordine else None
+    ritardo = None
+    if args.fuori_ordine:
+        tempo = next((t for t, e in piano if t >= 0 and e.id == FALLIMENTO_DEMO), None)
+        if tempo is None:
+            raise ValueError("Manca il fallimento dimostrativo nel periodo.")
+        ritardo = RitardoTrasporto(FALLIMENTO_DEMO, chiusura_evento(tempo), 2000)
     if ritardo:
         eventi_finestra = {e.id: i for i, (t, e) in enumerate(piano) if 0 <= t < ritardo.confine_ns}
         posizione_fallimento = eventi_finestra.get(ritardo.evento)
@@ -599,15 +645,15 @@ def avvia(args):
                 db.execute(raw.SCHEMA.read_text(encoding="utf-8"))
                 ops.prepara(db)
         if args.confronta_raffica:
-            riferimento = esegui(db, args, piano, SERVIZIO_CODA_MS)
-            carico = esegui(db, args, piano, SERVIZIO_CODA_MS, riferimento_run_id=riferimento, raffica=True)
+            riferimento = esegui(db, args, piano, servizio)
+            carico = esegui(db, args, piano, servizio, riferimento_run_id=riferimento, raffica=True)
             stampa_confronto(db, ((riferimento, "FIFO a invii distribuiti"), (carico, "FIFO con raffica")))
         elif args.confronta_latenza:
             base = esegui(db, args, piano, SERVIZIO_BASE_MS)
-            carico = esegui(db, args, piano, SERVIZIO_CODA_MS, riferimento_run_id=base)
+            carico = esegui(db, args, piano, servizio, riferimento_run_id=base)
             stampa_confronto(db, ((base, "base"), (carico, "coda FIFO")))
         else:
-            esegui(db, args, piano, SERVIZIO_BASE_MS, ritardo=ritardo)
+            esegui(db, args, piano, args.servizio_ms or SERVIZIO_BASE_MS, ritardo=ritardo)
 
 
 def numero_positivo(valore):
@@ -619,15 +665,20 @@ def numero_positivo(valore):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--inizio", type=data_utc, default=INIZIO_DEMO, help="Inizio incluso, ISO 8601 con fuso.")
+    parser.add_argument("--fine", type=data_utc, default=FINE_DEMO, help="Fine esclusa, ISO 8601 con fuso.")
+    parser.add_argument("--finestra-minuti", type=int, default=60, help="Minuti storici per lotto (default 60).")
+    parser.add_argument("--servizio-ms", nargs=2, type=int, metavar=("MIN", "MAX"),
+                        help="Tempo di servizio FIFO per evento in millisecondi reali.")
     parser.add_argument("--velocita", type=numero_positivo, default=2.0,
-                        help="Moltiplicatore delle attese del replay (default 2).")
+                        help="Fattore di accelerazione del replay (default 2).")
     scenari = parser.add_mutually_exclusive_group()
     scenari.add_argument("--confronta-latenza", action="store_true",
                          help="Ripete lo stesso tratto con una coda FIFO a tempi di servizio simulati.")
     scenari.add_argument("--confronta-raffica", action="store_true",
                          help="Confronta l'invio distribuito con una raffica degli ultimi dieci eventi della prima finestra.")
     scenari.add_argument("--fuori-ordine", action="store_true",
-                         help="Ritarda il tentativo di consegna fallito oltre il marcatore delle 16:00 UTC.")
+                         help="Ritarda il tentativo di consegna fallito oltre la chiusura della sua finestra.")
     parser.add_argument("--seme", type=int, default=42, help="Seme dei tempi di servizio simulati (default 42).")
     parser.add_argument("--raw", action="store_true", help="Acquisizione RAW e aggiornamento OPS nello stesso consumer event-driven.")
     parser.add_argument("--ruolo", choices=("produttore", EVENT_DRIVEN, MICRO_BATCH), help=argparse.SUPPRESS)
@@ -637,6 +688,7 @@ def main():
     parser.add_argument("--invia-raffica", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
+        configura(args)
         if args.ruolo is None:
             avvia(args)
         elif args.ruolo == "produttore":
