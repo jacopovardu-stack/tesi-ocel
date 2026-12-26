@@ -1,105 +1,61 @@
-# Acquisizione continua nel RAW relazionale
+# Acquisizione continua nel RAW
 
-Il replay con `--raw` alimenta cinque tabelle in `LOGISTICS_DWH`.
-Il produttore legge da `OCEL_SOURCE`. Il broker distribuisce i messaggi JSON
-al consumer delle eccezioni e al consumer RAW. Il secondo salva i dati
-in tabelle relazionali. Apache Hop potrà leggerle a frequenze diverse.
+Un articolo esaurito compare nel RAW appena il processo riceve l'evento. Lo stesso evento entra nel registro micro-batch alla chiusura della finestra. Il registro delle eccezioni di consegna lo esclude. Si possono così osservare tre trattamenti diversi dello stesso flusso.
 
-## Contenuto delle tabelle
+Dopo la [configurazione iniziale](../README.md#avvio-rapido-su-windows), avvia il replay con il terzo consumer.
 
-Ogni chiave in tabella include anche `run_id`, che identifica il replay.
-Gli identificativi OCEL conservano maiuscole e minuscole come nella sorgente.
-
-| Tabella | Una riga per | Chiave oltre a run_id | Altri dati |
-|---|---|---|---|
-| `raw.eventi` | Evento | event_id | Tipo, ora storica, emissione, ingresso nel RAW, posizione nel broker |
-| `raw.oggetti` | Oggetto osservato | object_id | Tipo e prima osservazione |
-| `raw.eventi_oggetti` | Oggetto e ruolo in un evento | event_id, object_id, qualifier | Riferimenti a evento e oggetto |
-| `raw.attributi_oggetti` | Variazione di un attributo | object_id, data_variazione, campo | Valore numerico oppure testuale, ora di acquisizione |
-| `raw.relazioni_oggetti` | Legame diretto tra due oggetti | source_id, target_id, qualifier | Evento che documenta il legame, se disponibile, e ora di acquisizione |
-
-Un evento può coinvolgere molti articoli e molti prodotti. Il semplice
-fatto che compaiano nello stesso ordine non permette di abbinare ogni
-articolo al prodotto giusto. Per le coppie si usa il legame esplicito OCEL.
-
-## Avvio e verifica in SSMS
-
-Con i [prerequisiti del replay](../README.md#avvio-rapido-su-windows) esegui
-
-~~~powershell
+```powershell
 .\.venv\Scripts\python.exe .\replay_distribuito.py --raw
-~~~
+```
 
-Il terzo consumer crea lo [schema RAW](../sql/crea_raw.sql) al primo avvio.
-Il `run_id` assegnato in `replay.esecuzioni_distribuite` collega le cinque
-tabelle RAW agli avvisi e ai lotti dello stesso replay in `LOGISTICS_DWH`.
-I tempi di acquisizione sono UTC. Lo storico precaricato ha emission_time NULL.
+## Verifica in SSMS
 
-Durante il replay esegui più volte in SSMS questa query, impostando
-il numero di esecuzione stampato dal terminale.
+Apri `LOGISTICS_DWH` dopo il precaricamento e ripeti la query con **F5**. Il blocco seleziona l'ultimo replay avviato. Se hai avviato più prove, assegna a `@run_id` il numero della prova con `--raw` indicato dal terminale.
 
-~~~sql
+```sql
 USE LOGISTICS_DWH;
-DECLARE @run_id bigint = 12;
+DECLARE @run_id bigint = (SELECT MAX(run_id) FROM replay.esecuzioni_distribuite);
 
-SELECT e.event_id, e.event_time, e.ingestion_time, o.object_type, r.object_id, r.qualifier
+SELECT COUNT(*) AS totale, COUNT(*) - COUNT(emission_time) AS precaricati,
+       COUNT(emission_time) AS eventi_replay
+FROM raw.eventi
+WHERE run_id = @run_id;
+
+SELECT e.event_id, e.event_time, e.emission_time, e.ingestion_time,
+       o.object_type, r.object_id, r.qualifier
 FROM raw.eventi e
 JOIN raw.eventi_oggetti r ON r.run_id = e.run_id AND r.event_id = e.event_id
 JOIN raw.oggetti o ON o.run_id = r.run_id AND o.object_id = r.object_id
 WHERE e.run_id = @run_id AND e.event_id = 'out_of_stock_i-886960';
-~~~
+```
 
-Prima della chiusura delle 16:00 il risultato atteso comprende articolo,
-prodotto e dipendente. Alla fine della demo il processo confronta con la
-sorgente 18.809 eventi (18.789 precedenti e 20 nel tratto), 9.826 oggetti
-e 131.672 associazioni evento-oggetto. Il controllo include anche 16.897
-variazioni di attributi e 25.492 relazioni tra oggetti. Le prove precedenti
-all'aggiunta delle ultime due tabelle conservano i risultati originali.
-In caso di interruzione i dati già confermati restano
-consultabili con il run_id della prova interrotta.
+La prima query distingue i 18.789 eventi precaricati, con `emission_time` nullo, dai 20 emessi durante la prova. La seconda restituisce tre righe già prima delle 16:00 UTC del log. Articolo, prodotto e dipendente partecipano allo stesso evento.
 
-## Regole di acquisizione
+`event_time` indica quando si è verificato l'evento nel log. `emission_time` e `ingestion_time` indicano rispettivamente l'invio del produttore e l'inserimento in SQL Server durante la prova. Sottrarre la data storica dalla data di inserimento non misura la latenza.
 
-Il produttore invia tutte le associazioni come triple ordinate di ID oggetto,
-tipo e ruolo. Trasmette il precaricamento in blocchi da 500 eventi. Durante
-il replay il consumer conferma ogni evento insieme agli oggetti e alle
-associazioni in una singola transazione. Aggiorna il cursore dopo la scrittura.
-Ignora i reinvii con gli stessi dati OCEL e segnala eventuali discordanze.
+## Le cinque tabelle
 
-Il tempo storico, il tempo di emissione del replay e il tempo reale di
-acquisizione sono distinti. Il precaricamento è escluso dalle misure di
-latenza. I marcatori servono al controllo dei lotti. Il consumer RAW
-attende tutti i messaggi anche se il marcatore finale arriva in anticipo.
+Il consumer crea lo [schema RAW](../sql/crea_raw.sql) al primo avvio. Il `run_id` fa parte delle chiavi e collega ogni riga alla prova registrata in `replay.esecuzioni_distribuite`. Le query che uniscono le tabelle devono includerlo per evitare di mescolare prove diverse.
 
-Per una prova sull'intero log sono attesi 21.008 eventi di 11 tipi,
-10.840 oggetti di 6 tipi e 147.463 associazioni evento-oggetto.
-Per la demo confrontare solo il prefisso e le due finestre riprodotte
-con la sorgente allo stesso taglio. Confrontare anche le chiavi e i ruoli.
+| Tabella | Cosa rappresenta una riga | Righe alle 17:00 UTC |
+| --- | --- | ---: |
+| `raw.eventi` | Un evento del log | 18.809 |
+| `raw.oggetti` | Un oggetto osservato almeno una volta | 9.826 |
+| `raw.eventi_oggetti` | Il ruolo di un oggetto in un evento | 131.672 |
+| `raw.attributi_oggetti` | Una variazione di prezzo, peso o ruolo | 16.897 |
+| `raw.relazioni_oggetti` | Un legame diretto tra due oggetti con un ruolo specifico | 25.492 |
 
-## Disponibilità storica
+Questi conteggi includono lo storico precedente alle 15:00 e le due ore riprodotte. Il log completo contiene 21.008 eventi, 10.840 oggetti di 6 tipi e 147.463 associazioni evento-oggetto.
 
-Il produttore allega al messaggio dell'evento i legami documentati e gli
-attributi già disponibili alla prima osservazione dell'oggetto. Il consumer
-salva questi dati nella stessa transazione dell'evento. Per esempio,
-`create_p-660999` porta il peso del collo e quattro legami diretti.
-Nelle due ore della demo si aggiungono 13 attributi e 24 legami allo storico.
+Durante il precaricamento il processo lavora in blocchi da 500 eventi. Durante la prova salva ogni evento e i dati collegati nella stessa transazione. Se riceve di nuovo lo stesso identificativo, controlla il contenuto e segnala eventuali differenze. In caso di interruzione, le transazioni già confermate restano consultabili. Il processo attende i messaggi mancanti anche quando il marcatore finale arriva in anticipo.
 
-Le variazioni successive alla prima osservazione viaggiano come aggiornamenti
-tecnici al loro orario, senza aumentare il numero di eventi logistici.
-Le 100 variazioni autonome dei prodotti anteriori alle 15:00 UTC viaggiano
-con il marcatore di fine precaricamento e mantengono le date originali.
+## Quando diventano visibili attributi e legami?
 
-Per gli attributi, le 10.840 righe iniziali del 1970 con campo nullo
-identificano gli oggetti. Il consumer registra l'oggetto alla prima
-osservazione. Le 18.604 variazioni di prezzo, peso o ruolo diventano
-visibili quando sono stati osservati sia l'oggetto sia la variazione.
-Conservare il timestamp originale con il suo offset e confrontare gli
-istanti in UTC. Un aggiornamento può avvenire tra due eventi logistici.
+Il replay deve evitare di anticipare informazioni che nella sequenza storica non erano ancora disponibili. Per esempio, un ordine può contenere più articoli e più prodotti. La sola presenza nell'ordine non permette di stabilire quale prodotto corrisponda a ciascun articolo.
 
-I 28.391 legami di `object_object` sono privi di timestamp. Come regola
-sperimentale, rendere visibile ogni coppia solo quando un evento già
-ricevuto documenta entrambi gli oggetti nei ruoli attesi. L'evento indica
-quando il legame è osservabile, non la data effettiva di creazione.
+**Attributi.** Le 10.840 righe iniziali del 1970 con campo nullo identificano gli oggetti. Per le 18.604 variazioni del log completo il produttore aspetta che siano osservabili sia l'oggetto sia la variazione. I valori già disponibili viaggiano con la prima osservazione. Quelli successivi arrivano come aggiornamenti separati e non aumentano il conteggio degli eventi logistici. Le 100 variazioni autonome dei prodotti anteriori alle 15:00 viaggiano con il marcatore di fine precaricamento.
+
+**Relazioni.** I 28.391 legami di `object_object` non hanno una data. Il prototipo usa il legame esplicito OCEL e lo rende visibile al primo evento che documenta i due oggetti nei ruoli attesi. Questa regola sperimentale stabilisce quando il sistema può osservare il legame. La data effettiva di creazione resta sconosciuta.
 
 | Evento usato come evidenza | Legami verificati nel log completo | Coppie |
 |---|---|---:|
@@ -108,9 +64,6 @@ quando il legame è osservabile, non la data effettiva di creazione.
 | Preparazione collo | contains, packed by | 8.787 |
 | Spedizione collo | shipped by, forwarded by con ruolo esplicito | 2.256 |
 
-In 78 spedizioni lo stesso dipendente ha entrambi i ruoli, `forwarder`
-e `shipper`. Conservando il ruolo nella chiave si distinguono i due legami.
-In totale 28.361 coppie qualificate hanno un evento di evidenza.
-Restano 30 assegnazioni commerciali senza distinzione osservabile tra
-referente primario e secondario. Rimangono in OCEL_SOURCE per il consuntivo
-finale e sono escluse dal replay operativo.
+Nel log completo 28.361 legami hanno un evento di riferimento. In 78 spedizioni lo stesso dipendente è sia `forwarder` sia `shipper`. Il ruolo nella chiave permette di distinguere i due legami. Le 30 assegnazioni commerciali per cui gli eventi non distinguono il referente primario dal secondario restano in `OCEL_SOURCE` e sono escluse dal replay.
+
+Nelle due ore della prova si aggiungono 13 variazioni di attributi e 24 legami. Per esempio, `create_p-660999` porta il peso del collo e quattro legami diretti.
