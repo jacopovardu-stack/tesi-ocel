@@ -21,7 +21,7 @@ from ocel import LOGISTICS_DWH, OCEL_SOURCE, SQL
 from ocel.broker import NS, EVENT_DRIVEN, MICRO_BATCH, MS, RAW, RitardoTrasporto, richiesta
 from ocel.contesto import Contesto, carica_contesto
 from ocel.motore import (
-    Evento, Motore, leggi_eventi, movimenti_eccezioni, normalizza_stati, utc, valori_stato,
+    Evento, Motore, leggi_eventi, normalizza_stati, utc,
 )
 
 
@@ -68,16 +68,14 @@ def tempo_replay(istante):
     return ((istante - INIZIO) // timedelta(microseconds=1)) * 1_000 // FATTORE_REPLAY
 
 
-def codifica(emissione, evento, contesto=None):
-    messaggio = {
+def codifica(emissione, evento, contesto):
+    return {
         "evento": evento.id, "tipo": evento.tipo, "storico_utc": evento.storico.isoformat(),
-        "oggetto": evento.oggetto, "articoli": sorted(evento.articoli), "emissione_ns": emissione,
+        "oggetto": evento.oggetto, "articoli": evento.articoli, "emissione_ns": emissione,
         "relazioni": evento.relazioni,
+        "attributi": contesto.attributi.get(evento.id, []),
+        "legami": contesto.legami.get(evento.id, []),
     }
-    if contesto:
-        messaggio["attributi"] = contesto.attributi.get(evento.id, [])
-        messaggio["legami"] = contesto.legami.get(evento.id, [])
-    return messaggio
 
 
 def applica(motore, messaggio):
@@ -85,7 +83,7 @@ def applica(motore, messaggio):
         messaggio["evento"], messaggio["tipo"], utc(messaggio["storico_utc"]),
         tuple(messaggio["articoli"]), messaggio["oggetto"],
     )
-    return motore.applica(evento, messaggio["emissione_ns"])
+    return motore.applica(evento)
 
 
 def invia_al_broker(indirizzo, invii):
@@ -179,7 +177,6 @@ def messaggi_in_sequenza(indirizzo):
 
 def consuma_eventi(args, db):
     motore = Motore()
-    attive = set()
     misure = []
     for messaggio, ricezione in messaggi_in_sequenza(args.broker):
         posizione = messaggio["posizione"]
@@ -190,26 +187,26 @@ def consuma_eventi(args, db):
             if not storico:
                 inizio_elaborazione = time.perf_counter_ns()
             cambi = applica(motore, messaggio)
-            movimenti = tuple(movimenti_eccezioni(cambi, attive))
             if storico:
                 continue
+            movimenti = [c for c in cambi if c.movimento]
         with db:
             if movimenti:
                 scrittura = ora_utc()
                 db.cursor().executemany("INSERT INTO replay.registro_eccezioni VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (
-                    (args.run_id, posizione, evento, ordine, collo, movimento, messaggio["storico_utc"],
-                     emissione, messaggio["invio_utc"], scrittura)
-                    for evento, ordine, collo, movimento, emissione in movimenti
+                    (args.run_id, posizione, messaggio["evento"], cambio.ordine, messaggio["oggetto"],
+                     cambio.movimento, messaggio["storico_utc"], messaggio["emissione_ns"], messaggio["invio_utc"], scrittura)
+                    for cambio in movimenti
                 ))
             avanza(db, args.run_id, EVENT_DRIVEN, posizione)
         if "evento" in messaggio:
             pubblicazione = time.perf_counter_ns() if movimenti else None
             misure.append(misura(args.run_id, EVENT_DRIVEN, messaggio, ricezione,
                                  pubblicazione, inizio_elaborazione))
-        for _, ordine, collo, movimento, _ in movimenti:
-            if ordine == ORDINE_DEMO:
+        for cambio in movimenti:
+            if cambio.ordine == ORDINE_DEMO:
                 print(f"[Event-driven] {utc(messaggio['storico_utc']):%H:%M:%S} UTC | "
-                      f"{ordine} | {movimento} eccezione sul collo {collo}")
+                      f"{cambio.ordine} | {cambio.movimento} eccezione sul collo {messaggio['oggetto']}")
         if messaggio.get("chiusura_ns") == DURATA_NS:
             return misure
 
@@ -231,7 +228,7 @@ def consuma_finestre(args, db):
         stati = {}
         for messaggio in messaggi:
             for cambio in applica(motore, messaggio):
-                stati[cambio.ordine] = valori_stato(cambio.stato.valori_riferimento())
+                stati[cambio.ordine] = cambio.stato.valori_sql()
         posizione = confine["posizione"]
         with db:
             db.execute("INSERT INTO replay.finestre_micro_batch VALUES (?, ?, ?, ?, ?, ?)", (
@@ -366,26 +363,18 @@ def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, *, ritardo, raffic
         indirizzo = broker.stdout.readline().strip()
         if not indirizzo.startswith("http://127.0.0.1:"):
             raise RuntimeError("Il broker non ha comunicato il proprio indirizzo.")
-        comando = [
-            sys.executable, "-u", str(percorso), "--broker", indirizzo, "--run-id", str(run_id),
-            "--velocita", str(args.velocita),
-        ]
+        comando = [sys.executable, "-u", str(percorso), "--broker", indirizzo]
         file_misure = {ruolo: cartella_misure / f"{ruolo}.json" for ruolo in (EVENT_DRIVEN, MICRO_BATCH)}
         processi = {}
-        if args.raw:
-            processo_raw = subprocess.Popen([
-                sys.executable, "-u", str(percorso), "--broker", indirizzo,
-                "--run-id", str(run_id), "--ruolo", RAW,
-            ])
-            risorse.callback(termina, processo_raw)
-            processi[RAW] = processo_raw
-        for ruolo, file in file_misure.items():
-            processo = subprocess.Popen([*comando, "--ruolo", ruolo, "--file-misure", str(file)])
+        consumatori = (RAW, EVENT_DRIVEN, MICRO_BATCH) if args.raw else (EVENT_DRIVEN, MICRO_BATCH)
+        for ruolo in consumatori:
+            opzioni = ["--run-id", str(run_id), "--ruolo", ruolo]
+            if ruolo in file_misure:
+                opzioni.extend(["--file-misure", str(file_misure[ruolo])])
+            processo = subprocess.Popen([*comando, *opzioni])
             risorse.callback(termina, processo)
             processi[ruolo] = processo
-        # Il produttore usa il driver ODBC installato nell'ambiente del chiamante.
-        comando_produttore = [sys.executable, "-u", str(percorso), "--ruolo", "produttore",
-                              "--broker", indirizzo, "--velocita", str(args.velocita)]
+        comando_produttore = [*comando, "--ruolo", "produttore", "--velocita", str(args.velocita)]
         if args.raw:
             comando_produttore.append("--raw")
         if raffica:

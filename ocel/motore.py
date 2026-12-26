@@ -25,23 +25,6 @@ def iso(data):
     return data.isoformat() if data is not None else None
 
 
-def valori_stato(valori):
-    previsti, consegnati, colli, prima, completa, tentativi, eccezioni = valori
-    return previsti, consegnati, colli, iso(prima), iso(completa), tentativi, eccezioni
-
-
-def movimenti_eccezioni(cambi, eccezioni_attive):
-    for cambio in cambi:
-        evento = cambio.evento
-        chiave = (cambio.ordine, evento.oggetto)
-        if "eccezione_aperta" in cambio.indicatori:
-            eccezioni_attive.add(chiave)
-            yield (evento.id, *chiave, "apertura", cambio.emissione_ns)
-        elif evento.tipo == CONSEGNA and chiave in eccezioni_attive:
-            eccezioni_attive.remove(chiave)
-            yield (evento.id, *chiave, "chiusura", cambio.emissione_ns)
-
-
 def normalizza_stati(righe):
     return {
         ordine: (attesi, consegnati, colli, iso(utc(prima)), iso(utc(completa)), tentativi, eccezioni)
@@ -72,7 +55,7 @@ class Ordine:
     def snapshot(self):
         return Stato(
             len(self.previsti), len(self.consegnati), len(self.colli),
-            self.prima, self.completa, self.tentativi, frozenset(self.eccezioni),
+            self.prima, self.completa, self.tentativi, len(self.eccezioni),
         )
 
 
@@ -84,22 +67,20 @@ class Stato:
     prima: datetime | None
     completa: datetime | None
     tentativi: int
-    eccezioni: frozenset
+    eccezioni: int
 
-    def valori_riferimento(self):
+    def valori_sql(self):
         return (
-            self.previsti, self.consegnati, self.colli, self.prima, self.completa,
-            self.tentativi, len(self.eccezioni),
+            self.previsti, self.consegnati, self.colli, iso(self.prima), iso(self.completa),
+            self.tentativi, self.eccezioni,
         )
 
 
 @dataclass(frozen=True)
 class Transizione:
-    evento: Evento
     ordine: str
     stato: Stato
-    emissione_ns: int
-    indicatori: tuple
+    movimento: str | None = None
 
 
 def unico(relazioni, ruolo, evento):
@@ -158,9 +139,9 @@ class Motore:
         self.ordine_per_articolo = {}
         self.articoli_per_collo = {}
 
-    def applica(self, evento, emissione_ns):
+    def applica(self, evento):
         if evento.tipo == APERTURA:
-            return [self.apri_ordine(evento, emissione_ns)]
+            return [self.apri_ordine(evento)]
 
         if evento.tipo == CREAZIONE:
             if evento.oggetto in self.articoli_per_collo or not evento.articoli:
@@ -178,40 +159,38 @@ class Motore:
         for id_ordine in sorted(per_ordine):
             ordine = self.ordini[id_ordine]
             prima = ordine.snapshot()
-            indicatori = self.aggiorna_ordine(ordine, evento, per_ordine[id_ordine])
+            movimento = self.aggiorna_ordine(ordine, evento, per_ordine[id_ordine])
             dopo = ordine.snapshot()
             if dopo != prima:
-                modifiche.append(Transizione(evento, id_ordine, dopo, emissione_ns, indicatori))
+                modifiche.append(Transizione(id_ordine, dopo, movimento))
         return modifiche
 
-    def apri_ordine(self, evento, emissione_ns):
+    def apri_ordine(self, evento):
         articoli = frozenset(evento.articoli)
         if evento.oggetto in self.ordini or not articoli or articoli & self.ordine_per_articolo.keys():
             raise ValueError(f"{evento.id}: ordine ripetuto, vuoto o con articoli gia assegnati.")
         ordine = Ordine(articoli)
         self.ordini[evento.oggetto] = ordine
         self.ordine_per_articolo.update(dict.fromkeys(articoli, evento.oggetto))
-        return Transizione(evento, evento.oggetto, ordine.snapshot(), emissione_ns, ())
+        return Transizione(evento.oggetto, ordine.snapshot())
 
     @staticmethod
     def aggiorna_ordine(ordine, evento, articoli):
         collo = evento.oggetto
         if evento.tipo == CREAZIONE:
             ordine.colli.add(collo)
-            return ()
+            return None
         if evento.tipo == FALLIMENTO:
             apertura = collo not in ordine.eccezioni
             ordine.tentativi += 1
             ordine.eccezioni.add(collo)
-            return ("eccezione_aperta",) if apertura else ()
+            return "apertura" if apertura else None
 
         ordine.consegnati.update(articoli)
+        chiusura = collo in ordine.eccezioni
         ordine.eccezioni.discard(collo)
-        indicatori = []
         if ordine.prima is None:
             ordine.prima = evento.storico
-            indicatori.append("prima_consegna")
         if ordine.completa is None and ordine.consegnati == ordine.previsti:
             ordine.completa = evento.storico
-            indicatori.append("ordine_completo")
-        return tuple(indicatori)
+        return "chiusura" if chiusura else None
