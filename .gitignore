@@ -3,5 +3,3 @@ __pycache__/
 
 /data/
 /output_demo_sqlite/
-/risultati-replay/*.csv
-/Benchmark_architettura_ibrida_OCEL.json

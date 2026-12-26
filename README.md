@@ -78,10 +78,11 @@ Il riproduttore invia il tratto del 20 febbraio 2024 dalle 15:00 alle 17:00 UTC
 ai consumer attraverso il broker. A 60×, con la velocità di
 visualizzazione predefinita, ogni ora del log dura 30 secondi sul PC.
 
-| Percorso | Quando pubblica | Risultato in SQLite |
+| Percorso | Quando pubblica | Destinazione |
 | --- | --- | --- |
-| Event-driven | Quando elabora l'evento che apre o chiude un'eccezione | `registro_eccezioni` |
-| Micro-batch | Alla chiusura di ogni finestra completa | `eventi_micro_batch` e `stato_micro_batch` |
+| RAW (`--raw`) | A ogni evento ricevuto | SQL Server, schema `raw` in `LOGISTICS_DWH` |
+| Event-driven | All'apertura o chiusura di un'eccezione | SQLite, `registro_eccezioni` |
+| Micro-batch | Alla chiusura di ogni finestra completa | SQLite, `eventi_micro_batch` e `stato_micro_batch` |
 
 La prova segue l'ordine `o-991728`. Si parte da 1/2 articoli consegnati.
 L'event-driven registra l'apertura e la chiusura dell'eccezione di consegna.
@@ -116,16 +117,10 @@ ricostruire lo stato prima delle 16:00 UTC e confrontarlo con il micro-batch.
 Puoi avviare il consuntivo a replay fermo.
 [Guida al consuntivo e query DBeaver](docs/consuntivo.md)
 
-## Collaudi e risultati
+## Verifica della prova
 
-Il codice dei collaudi e della demo grafica è in `collaudi/`.
-Sul log completo di 21.008 eventi, il riferimento SQL verifica 2.000 stati
-finali e 1.570 movimenti del registro delle eccezioni. Il tratto del replay
-distribuito verifica 1.807 stati finali sui dati acquisiti fino alle 17:00 UTC.
-
-- [Demo locali, replay sull'intero log e benchmark](docs/collaudi-locali.md)
-- [Risultati JSON di riferimento](risultati-replay/)
-
-I file generati durante le nuove prove si salvano in locale in
-`output_demo_sqlite/`, mentre `risultati-replay/` contiene i riferimenti
-usati nella documentazione.
+Alle 17:00 UTC il replay verifica 1.807 stati finali e 8 movimenti
+di eccezione relativi a quattro ordini sullo stesso collo. I lotti
+contengono 20 eventi. Con `--raw`, includendo i 18.789 eventi precaricati,
+il controllo confronta 18.809 eventi, 9.826 oggetti, 131.672 associazioni
+evento-oggetto, 16.897 attributi e 25.492 relazioni tra oggetti.
