@@ -1,0 +1,13 @@
+{
+  "description" : "\tPiattaforma dati per la logistica distributiva",
+  "projectId" : "tesi-ocel",
+  "metadataBaseFolder" : "${PROJECT_HOME}/metadata",
+  "unitTestsBasePath" : "${PROJECT_HOME}",
+  "dataSetsCsvFolder" : "${PROJECT_HOME}/datasets",
+  "enforcingExecutionInHome" : true,
+  "autoExportMetadataFilename" : "metadata.json",
+  "parentProjectName" : "default",
+  "config" : {
+    "variables" : [ ]
+  }
+}

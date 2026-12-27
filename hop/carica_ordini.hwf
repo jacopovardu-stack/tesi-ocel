@@ -1,0 +1,256 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<workflow>
+  <name>carica_ordini</name>
+  <name_sync_with_filename>Y</name_sync_with_filename>
+  <description>Pubblicazione degli ordini da replay RAW completato con verifica a ogni finestra.</description>
+  <parameters>
+    <parameter>
+      <name>RUN_ID</name>
+      <default_value>23</default_value>
+      <description>Identificativo numerico del replay completato</description>
+    </parameter>
+    <parameter>
+      <name>SPN_HOST</name>
+      <default_value>JACOPO</default_value>
+      <description>Nome Windows del computer SQL Server</description>
+    </parameter>
+  </parameters>
+  <actions>
+    <action>
+      <name>Avvio</name>
+      <type>SPECIAL</type>
+      <repeat>N</repeat>
+      <schedulerType>0</schedulerType>
+      <parallel>N</parallel>
+      <xloc>46</xloc>
+      <yloc>224</yloc>
+      <description>Usa un replay già concluso. Il workflow non avvia il produttore.</description>
+    </action>
+    <action>
+      <name>Valida ID</name>
+      <type>SIMPLE_EVAL</type>
+      <valuetype>variable</valuetype>
+      <variablename>${RUN_ID}</variablename>
+      <fieldtype>string</fieldtype>
+      <comparevalue>^[1-9][0-9]{0,17}$</comparevalue>
+      <successcondition>regexp</successcondition>
+      <successwhenvarset>N</successwhenvarset>
+      <parallel>N</parallel>
+      <xloc>165</xloc>
+      <yloc>224</yloc>
+      <description>Accetta un RUN_ID positivo di massimo 18 cifre prima di sostituirlo negli script SQL.</description>
+    </action>
+    <action>
+      <name>Verifica RAW</name>
+      <type>SQL</type>
+      <connection>Logistica</connection>
+      <sqlfromfile>Y</sqlfromfile>
+      <sqlfilename>${PROJECT_HOME}/sql/controlla_replay.sql</sqlfilename>
+      <sqlfilename_encoding>UTF-8</sqlfilename_encoding>
+      <useVariableSubstitution>Y</useVariableSubstitution>
+      <sendOneStatement>Y</sendOneStatement>
+      <parallel>N</parallel>
+      <xloc>310</xloc>
+      <yloc>224</yloc>
+      <description>Verifica la connessione TCP, lo stato della prova e la presenza nel RAW degli eventi dei lotti.</description>
+    </action>
+    <action>
+      <name>Prepara batch</name>
+      <type>SQL</type>
+      <connection>Logistica</connection>
+      <sqlfromfile>Y</sqlfromfile>
+      <sqlfilename>${PROJECT_HOME}/../sql/crea_consuntivo.sql</sqlfilename>
+      <sqlfilename_encoding>UTF-8</sqlfilename_encoding>
+      <useVariableSubstitution>Y</useVariableSubstitution>
+      <sendOneStatement>Y</sendOneStatement>
+      <parallel>N</parallel>
+      <xloc>465</xloc>
+      <yloc>224</yloc>
+      <description>Predispone le tabelle dei consuntivi e la vista dell’ultima esecuzione. Il calcolo avviene durante la riconciliazione.</description>
+    </action>
+    <action>
+      <name>Prepara DWH</name>
+      <type>SQL</type>
+      <connection>Logistica</connection>
+      <sqlfromfile>Y</sqlfromfile>
+      <sqlfilename>${PROJECT_HOME}/sql/prepara_dwh.sql</sqlfilename>
+      <sqlfilename_encoding>UTF-8</sqlfilename_encoding>
+      <useVariableSubstitution>Y</useVariableSubstitution>
+      <sendOneStatement>Y</sendOneStatement>
+      <parallel>N</parallel>
+      <xloc>625</xloc>
+      <yloc>224</yloc>
+      <description>Prepara il calendario 2023–2024, FactOrdini e la mappa tra finestre e consuntivi.</description>
+    </action>
+    <action>
+      <name>Riconcilia e pubblica</name>
+      <type>SQL</type>
+      <connection>Logistica</connection>
+      <sqlfromfile>Y</sqlfromfile>
+      <sqlfilename>${PROJECT_HOME}/sql/carica_ordini.sql</sqlfilename>
+      <sqlfilename_encoding>UTF-8</sqlfilename_encoding>
+      <useVariableSubstitution>Y</useVariableSubstitution>
+      <sendOneStatement>Y</sendOneStatement>
+      <parallel>N</parallel>
+      <xloc>805</xloc>
+      <yloc>224</yloc>
+      <description>Per ogni finestra confronta lo stato incrementale con il batch. Pubblica solo lo stato finale o verifica le righe già presenti.</description>
+    </action>
+    <action>
+      <name>Verifica fact</name>
+      <type>SQL</type>
+      <connection>Logistica</connection>
+      <sqlfromfile>Y</sqlfromfile>
+      <sqlfilename>${PROJECT_HOME}/sql/verifica_ordini.sql</sqlfilename>
+      <sqlfilename_encoding>UTF-8</sqlfilename_encoding>
+      <useVariableSubstitution>Y</useVariableSubstitution>
+      <sendOneStatement>Y</sendOneStatement>
+      <parallel>N</parallel>
+      <xloc>975</xloc>
+      <yloc>224</yloc>
+      <description>Controlla la copertura delle finestre dopo il commit. Per il replay 23 verifica anche la distribuzione degli stati.</description>
+    </action>
+    <action>
+      <name>Esito positivo</name>
+      <type>WRITE_TO_LOG</type>
+      <loglevel>Basic</loglevel>
+      <logmessage>Replay ${RUN_ID} completato. Verifiche per finestra e FactOrdini coerenti.</logmessage>
+      <parallel>N</parallel>
+      <xloc>1110</xloc>
+      <yloc>224</yloc>
+      <description>Registra nel log il completamento delle verifiche per il RUN_ID selezionato.</description>
+    </action>
+    <action>
+      <name>Caricamento interrotto</name>
+      <type>ABORT</type>
+      <loglevel>Error</loglevel>
+      <message>Workflow interrotto. Verificare il log della prima azione fallita.</message>
+      <parallel>N</parallel>
+      <xloc>562</xloc>
+      <yloc>440</yloc>
+      <description>Consultare la prima azione fallita nel log. Se fallisce la verifica finale, la pubblicazione è già stata confermata.</description>
+    </action>
+  </actions>
+  <hops>
+    <hop>
+      <from>Avvio</from>
+      <to>Valida ID</to>
+      <evaluation>Y</evaluation>
+      <unconditional>Y</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Valida ID</from>
+      <to>Verifica RAW</to>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Valida ID</from>
+      <to>Caricamento interrotto</to>
+      <evaluation>N</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Verifica RAW</from>
+      <to>Prepara batch</to>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Verifica RAW</from>
+      <to>Caricamento interrotto</to>
+      <evaluation>N</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Prepara batch</from>
+      <to>Prepara DWH</to>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Prepara batch</from>
+      <to>Caricamento interrotto</to>
+      <evaluation>N</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Prepara DWH</from>
+      <to>Riconcilia e pubblica</to>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Prepara DWH</from>
+      <to>Caricamento interrotto</to>
+      <evaluation>N</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Riconcilia e pubblica</from>
+      <to>Verifica fact</to>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Riconcilia e pubblica</from>
+      <to>Caricamento interrotto</to>
+      <evaluation>N</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Verifica fact</from>
+      <to>Esito positivo</to>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Verifica fact</from>
+      <to>Caricamento interrotto</to>
+      <evaluation>N</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+  </hops>
+  <notepads>
+    <notepad>
+      <note>Caricamento degli ordini nel Data Warehouse
+
+RUN_ID identifica un replay completato con acquisizione RAW. Hop verifica gli eventi e prepara le tabelle.
+A ogni chiusura SQL Server integra gli stati micro-batch con le informazioni del RAW e li confronta con il consuntivo di OCEL_SOURCE.
+Se tutti i confronti coincidono, pubblica in FactOrdini lo stato finale di ciascun ordine. Al riavvio controlla le righe già presenti.
+Le frecce arancioni portano all’arresto. Se fallisce la verifica finale, i dati sono già stati confermati.</note>
+      <markdown>N</markdown>
+      <notetype>GENERAL</notetype>
+      <fontname>Segoe UI</fontname>
+      <fontsize>11</fontsize>
+      <fontbold>N</fontbold>
+      <fontitalic>N</fontitalic>
+      <fontcolorred>19</fontcolorred>
+      <fontcolorgreen>54</fontcolorgreen>
+      <fontcolorblue>77</fontcolorblue>
+      <backgroundcolorred>228</backgroundcolorred>
+      <backgroundcolorgreen>243</backgroundcolorgreen>
+      <backgroundcolorblue>250</backgroundcolorblue>
+      <bordercolorred>63</bordercolorred>
+      <bordercolorgreen>122</bordercolorgreen>
+      <bordercolorblue>148</bordercolorblue>
+      <xloc>24</xloc>
+      <yloc>18</yloc>
+      <width>1130</width>
+      <height>158</height>
+    </notepad>
+  </notepads>
+</workflow>

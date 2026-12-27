@@ -87,7 +87,7 @@ I risultati derivano dai riepiloghi del terminale e dalla query SQL. Le prove so
 
 Per ripetere gli scenari segui le [istruzioni del replay](replay-distribuito.md). Nella query sostituisci gli identificativi 15 e 16 con quelli delle tue esecuzioni.
 
-## Collaudo del DWH sul replay 23
+## Verifica del caricamento dimensionale
 
 Il 27 dicembre 2026 il confronto tra SQLite e OCEL_SOURCE ha verificato 258.171 righe
 in 23 tabelle. Le connessioni di controllo a OCEL_SOURCE e LOGISTICS_DWH usavano TCP
@@ -109,3 +109,10 @@ Il primo taglio è stato verificato in una tabella temporanea. Al secondo taglio
 run 23. Il calendario comprende 731 giorni. I conteggi derivano dall'output del
 collaudo. La prova verifica la correttezza degli stati e il recupero del caricamento.
 Per misurare l'anticipo degli avvisi servono le latenze delle singole pubblicazioni.
+
+Il [workflow Apache Hop](../hop/README.md) ha caricato il replay 24 sullo stesso
+intervallo. Il confronto dei 13 campi di `FactOrdini` escluso `run_id` ha restituito
+zero differenze sui 1.807 ordini rispetto al replay 23. Alla riesecuzione sono
+rimasti 1.807 ordini distinti e gli stessi consuntivi (5 e 6). I 349 ms misurati
+da Hop si riferiscono alla sola riesecuzione. La durata del primo caricamento
+non è disponibile.

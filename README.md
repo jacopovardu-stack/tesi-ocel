@@ -97,8 +97,7 @@ dotato dei nuovi metadati. I consuntivi già associati vengono riutilizzati e la
 viene confrontata senza sovrascriverla. Senza questa opzione ogni avvio crea una nuova prova.
 
 Il comando `.\.venv\Scripts\python.exe test_dwh.py` verifica la logica in memoria
-sul dataset v3, senza collegarsi a SQL Server. Il caricamento diretto costituisce
-il riferimento per il successivo confronto con Hop.
+sul dataset v3, senza collegarsi a SQL Server. Per il caricamento operativo usare il [workflow Apache Hop e SQL Server](hop/README.md).
 
 ## Struttura del progetto
 

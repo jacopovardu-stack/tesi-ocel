@@ -1,0 +1,42 @@
+{
+  "rdbms": {
+    "MSSQLNATIVE": {
+      "sshTunnelPort": "22",
+      "sshTunnelUsePrivateKey": false,
+      "databaseName": "${DB_NAME}",
+      "pluginId": "MSSQLNATIVE",
+      "sshTunnelEnabled": false,
+      "usingDoubleDigit": false,
+      "usingIntegratedSecurity": false,
+      "accessType": 0,
+      "sshTunnelUsername": "",
+      "hostname": "localhost",
+      "password": "Encrypted ",
+      "pluginName": "MS SQL Server (Native)",
+      "port": "${DB_PORT}",
+      "sshTunnelHost": "",
+      "attributes": {
+        "SUPPORTS_TIMESTAMP_DATA_TYPE": "N",
+        "EXTRA_OPTION_MSSQLNATIVE.loginTimeout": "15",
+        "EXTRA_OPTION_MSSQLNATIVE.trustServerCertificate": "true",
+        "FORCE_IDENTIFIERS_TO_LOWERCASE": "N",
+        "PRESERVE_RESERVED_WORD_CASE": "Y",
+        "FORCE_IDENTIFIERS_TO_UPPERCASE": "N",
+        "EXTRA_OPTION_MSSQLNATIVE.authenticationScheme": "NativeAuthentication",
+        "EXTRA_OPTION_MSSQLNATIVE.encrypt": "true",
+        "QUOTE_ALL_FIELDS": "N",
+        "EXTRA_OPTION_MSSQLNATIVE.serverSpn": "MSSQLSvc/JACOPO:1433",
+        "EXTRA_OPTION_MSSQLNATIVE.integratedSecurity": "true",
+        "SUPPORTS_BOOLEAN_DATA_TYPE": "N",
+        "SQL_CONNECT": "",
+        "PREFERRED_SCHEMA_NAME": ""
+      },
+      "manualUrl": "",
+      "sshTunnelPassphrase": "Encrypted ",
+      "sshTunnelPassword": "Encrypted ",
+      "sshTunnelPrivateKeyFile": "",
+      "username": ""
+    }
+  },
+  "name": "Logistica"
+}
