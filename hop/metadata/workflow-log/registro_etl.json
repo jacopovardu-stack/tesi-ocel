@@ -1,0 +1,11 @@
+{
+  "name": "registro_etl",
+  "enabled": true,
+  "loggingParentsOnly": true,
+  "workflowToLog": ["${PROJECT_HOME}/carica_ordini.hwf"],
+  "pipelineFilename": "${PROJECT_HOME}/registro_etl.hpl",
+  "logLevel": "BASIC",
+  "executingAtStart": true,
+  "executingAtEnd": true,
+  "executingPeriodically": false
+}

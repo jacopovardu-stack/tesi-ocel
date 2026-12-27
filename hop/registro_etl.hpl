@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pipeline>
+  <info><name>registro_etl</name><description>Una esecuzione per canale Hop, un dettaglio per azione.</description></info>
+  <notepads>
+    <notepad>
+      <note>Registro delle esecuzioni di carica_ordini
+
+Hop invia una riga all’avvio e una per azione alla fine, anche sul ramo di errore.
+RUN_ID identifica il replay. Il canale Hop distingue i tentativi sullo stesso replay.
+La procedura etl.RegistraAzione salva gli orari UTC e conserva solo i messaggi di errore.</note>
+      <fontname>Segoe UI</fontname><fontsize>11</fontsize>
+      <backgroundcolorred>228</backgroundcolorred><backgroundcolorgreen>243</backgroundcolorgreen><backgroundcolorblue>250</backgroundcolorblue>
+      <xloc>30</xloc><yloc>22</yloc><width>770</width><height>136</height>
+    </notepad>
+  </notepads>
+  <order>
+    <hop><from>Eventi del workflow</from><to>Leggi RUN_ID</to><enabled>Y</enabled></hop>
+    <hop><from>Leggi RUN_ID</from><to>Orari UTC</to><enabled>Y</enabled></hop>
+    <hop><from>Orari UTC</from><to>Registra in SQL Server</to><enabled>Y</enabled></hop>
+  </order>
+  <transform>
+    <name>Eventi del workflow</name><type>WorkflowLogging</type><copies>1</copies>
+    <log_transforms>Y</log_transforms>
+    <GUI><xloc>98</xloc><yloc>222</yloc></GUI>
+  </transform>
+  <transform>
+    <name>Leggi RUN_ID</name><type>GetVariable</type><copies>1</copies>
+    <fields>
+      <field><name>runRichiesto</name><variable>${RUN_ID}</variable><type>String</type><trim_type>none</trim_type></field>
+    </fields>
+    <GUI><xloc>296</xloc><yloc>222</yloc></GUI>
+  </transform>
+  <transform>
+    <name>Orari UTC</name><type>SelectValues</type><copies>1</copies>
+    <fields>
+      <select_unspecified>Y</select_unspecified>
+      <meta>
+        <name>workflowStart</name><rename>workflowStart</rename><type>String</type>
+        <conversion_mask>yyyy-MM-dd'T'HH:mm:ss.SSS</conversion_mask>
+        <date_format_timezone>UTC</date_format_timezone><storage_type>normal</storage_type>
+      </meta>
+      <meta>
+        <name>workflowEnd</name><rename>workflowEnd</rename><type>String</type>
+        <conversion_mask>yyyy-MM-dd'T'HH:mm:ss.SSS</conversion_mask>
+        <date_format_timezone>UTC</date_format_timezone><storage_type>normal</storage_type>
+      </meta>
+    </fields>
+    <GUI><xloc>494</xloc><yloc>222</yloc></GUI>
+  </transform>
+  <transform>
+    <name>Registra in SQL Server</name><type>ExecSql</type><copies>1</copies>
+    <connection>Logistica</connection>
+    <execute_each_row>Y</execute_each_row><single_statement>Y</single_statement>
+    <replace_variables>N</replace_variables><set_params>Y</set_params>
+    <sql>EXEC etl.RegistraAzione ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?</sql>
+    <arguments>
+      <argument><name>loggingPhase</name></argument>
+      <argument><name>workflowLogChannelId</name></argument>
+      <argument><name>workflowName</name></argument>
+      <argument><name>runRichiesto</name></argument>
+      <argument><name>workflowStart</name></argument>
+      <argument><name>workflowEnd</name></argument>
+      <argument><name>workflowErrorCount</name></argument>
+      <argument><name>workflowStatusDescription</name></argument>
+      <argument><name>actionLogChannelId</name></argument>
+      <argument><name>actionNr</name></argument>
+      <argument><name>actionName</name></argument>
+      <argument><name>actionResult</name></argument>
+      <argument><name>actionDuration</name></argument>
+      <argument><name>actionErrors</name></argument>
+      <argument><name>actionLoggingText</name></argument>
+    </arguments>
+    <GUI><xloc>692</xloc><yloc>222</yloc></GUI>
+  </transform>
+</pipeline>

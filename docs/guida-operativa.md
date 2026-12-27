@@ -52,11 +52,21 @@ come java.library.path dagli script di avvio. Usare il pacchetto ufficiale
 [Microsoft JDBC 13.4.0](https://learn.microsoft.com/en-us/sql/connect/jdbc/release-notes-for-the-jdbc-driver).
 Riavviare Hop dopo l'eventuale aggiunta. Non versionare la DLL.
 
+Dopo il primo replay eseguire una volta in SSMS [registro_etl.sql](../sql/setup/registro_etl.sql).
+Riaprire il progetto Hop per caricare i metadati. La pipeline [registro_etl.hpl](../hop/registro_etl.hpl)
+parte automaticamente all’avvio e alla fine del workflow.
+
 Aprire [carica_ordini.hwf](../hop/carica_ordini.hwf), premere il triangolo di avvio e
 inserire il numero del replay nella colonna **Valore** di `RUN_ID`. Il caricamento
 richiede il fattore 60 e chiusure storiche a secondi interi. Il parametro è obbligatorio.
 L’azione **Procedura SQL** crea o aggiorna `batch.CalcolaConsuntivo`, usata anche
 dal comando autonomo. L’account deve poter definire la procedura nello schema `batch`.
+
+In `etl.esecuzioni` ogni avvio ha un proprio `id_esecuzione`, collegato alle azioni in
+`etl.dettaglio_esecuzioni`. Il tipo indica se la fact conteneva già il replay all’avvio.
+Per confrontare i tempi evitare avvii simultanei sullo stesso replay. La durata del workflow
+include il registro iniziale ed esclude quello finale. Se il database non risponde,
+controllare anche il log locale di Hop perché il registro SQL può essere incompleto.
 
 ## Verifica e ripresa
 
