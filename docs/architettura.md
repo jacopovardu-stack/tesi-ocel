@@ -12,6 +12,19 @@ Il collo riguarda quattro ordini. La stessa vicenda si conta in tre modi.
 
 Sommare le righe del registro per contare i tentativi falliti porterebbe a sovrastimare il fenomeno. Per quell'indicatore serve il numero di tentativi sul collo.
 
+## Requisiti e responsabilità
+
+| Domanda | Dato da leggere | Controllo |
+|---|---|---|
+| Quanto presto emerge il problema? | Apertura OPS per collo | Anticipo sul lotto e tempo residuo alla consegna |
+| Quali ordini sono coinvolti? | Registro dei movimenti per ordine | Un solo movimento per ordine ed evento |
+| Quanto è avanzato un ordine? | Ultimo stato micro-batch disponibile | Confronto al medesimo taglio con il batch |
+| Quanto dura il ciclo completo? | FactOrdini per replay e ordine | Separare gli ordini ancora aperti |
+
+Sul log completo i 311 tentativi falliti incidono 1.117 volte sugli ordini. Per contare i tentativi fisici si sommano i tentativi degli episodi per collo. Ogni report seleziona un solo replay.
+
+L’orchestrazione passa a Hop l’ID restituito dal replay verificato. Se il caricamento fallisce si riusa quell’ID. Il broker conserva i messaggi in memoria, quindi dopo un arresto del replay serve una nuova prova. La ricostruzione di OPS dal RAW recupera solo gli eventi confermati.
+
 ## Come arrivano i dati
 
 Il file SQLite pubblico è l'unica fonte iniziale. L'importazione ne verifica la copia in SQL Server, nel database `OCEL_SOURCE`. Il produttore Python legge la copia e riproduce gli eventi rispettando le distanze temporali del log, ridotte per la dimostrazione.

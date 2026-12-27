@@ -74,6 +74,12 @@ Per la demo imposta `@run` in [verifica_demo.sql](tests/verifica_demo.sql). Sono
 
 [registro_etl.hpl](hop/registro_etl.hpl) registra automaticamente ogni tentativo in `etl.esecuzioni` e le azioni in `etl.dettaglio_esecuzioni`. Se SQL Server non risponde consulta il log locale di Hop.
 
+### Avvio coordinato facoltativo
+
+Con ambiente virtuale attivo e Hop già configurato, `python orchestrazione/avvia.py --run-id 93` rilancia solo Hop sul replay indicato. Senza `--run-id` crea una nuova demo RAW e poi la carica. Se Hop fallisce riusa l’ID stampato. L’opzione sperimentale `--prefect` richiede Prefect 3 e pyodbc nello stesso ambiente. Non serve per l’avvio diretto.
+
+Per i report esegui [kpi.sql](sql/dwh/kpi.sql) in SSMS dopo il setup. Filtra entrambe le viste per lo stesso `run_id`. `KpiOrdini` richiede il caricamento Hop, `KpiEpisodi` legge OPS anche per le prove RAW completate senza Hop.
+
 ## Altre operazioni
 
 - Test locali con SQLite originale e senza Hop in PowerShell tramite `.\.venv\Scripts\python.exe -m unittest discover`.
