@@ -10,7 +10,7 @@ from heapq import heappop, heappush
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from random import Random
 from threading import Condition
-from time import perf_counter_ns
+from time import perf_counter_ns, process_time_ns
 from urllib.request import ProxyHandler, Request, build_opener
 
 
@@ -48,6 +48,26 @@ class RitardoTrasporto:
     evento: str
     confine_ns: int
     attesa_ms: int
+
+
+def risorse_processo():
+    # Una sola lettura a fine lavoro, nel processo effettivo (non nel launcher Windows).
+    import ctypes as ct
+
+    cpu_ms = process_time_ns() / MS
+    if not hasattr(ct, "windll"):
+        return cpu_ms, None
+
+    class Contatori(ct.Structure):
+        # PROCESS_MEMORY_COUNTERS: due DWORD seguiti da otto SIZE_T.
+        _fields_ = [("cb", ct.c_uint32), ("faults", ct.c_uint32),
+                    ("peak_working_set", ct.c_size_t), ("altri", ct.c_size_t * 7)]
+
+    dati = Contatori()
+    dati.cb = ct.sizeof(dati)
+    corrente = ct.c_void_p(-1)  # Pseudo-handle del processo chiamante.
+    ok = ct.windll.psapi.GetProcessMemoryInfo(corrente, ct.byref(dati), dati.cb)
+    return cpu_ms, dati.peak_working_set if ok else None
 
 
 def richiesta(indirizzo, percorso, dati=None):
@@ -204,6 +224,9 @@ class Richieste(BaseHTTPRequestHandler):
         self.wfile.write(corpo)
 
     def do_GET(self):
+        if self.path == "/risorse":
+            self.rispondi(risorse_processo())
+            return
         percorso, _, valore = self.path.lstrip("/").partition("/")
         if (percorso != "pronti" and percorso not in self.server.posizioni) or not valore.isascii() or not valore.isdecimal():
             self.send_error(404)

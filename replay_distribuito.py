@@ -19,7 +19,7 @@ from tempfile import TemporaryDirectory
 import pyodbc
 
 from ocel import LOGISTICS_DWH, OCEL_SOURCE, SERVER, RADICE, SQL, ops, raw
-from ocel.broker import DISTRIBUZIONI, PROFILI, ritardi_ns
+from ocel.broker import DISTRIBUZIONI, PROFILI, ritardi_ns, risorse_processo
 from ocel.broker import NS, EVENT_DRIVEN, MICRO_BATCH, MS, RitardoTrasporto, richiesta
 from ocel.contesto import Contesto, carica_contesto
 from ocel.motore import (
@@ -483,6 +483,8 @@ def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, *, ritardo, raffic
             risorse.callback(termina, processo)
             processi[ruolo] = processo
         comando_produttore = [*comando, "--ruolo", "produttore", "--velocita", str(args.velocita)]
+        file_misure["produttore"] = cartella_misure / "produttore.json"
+        comando_produttore.extend(["--file-misure", str(file_misure["produttore"])])
         if args.raw:
             comando_produttore.append("--raw")
         if raffica:
@@ -506,10 +508,13 @@ def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, *, ritardo, raffic
                 del processi[ruolo]
             if processi:
                 time.sleep(0.1)
-        return [
-            misura for file in file_misure.values()
-            for misura in json.loads(file.read_text(encoding="utf-8"))
-        ]
+        consumi = {"broker": richiesta(indirizzo, "/risorse")}
+        misure = []
+        for ruolo, file in file_misure.items():
+            dati = json.loads(file.read_text(encoding="utf-8"))
+            misure.extend(dati["misure"])
+            consumi[ruolo] = dati["risorse"]
+        return misure, consumi
 
 
 def coppia_riordino(piano):
@@ -665,10 +670,14 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
             attesa_coda_s += ritardo.attesa_ms * MS / NS
             print(f"[Broker] Trattiene {ritardo.evento} fino a {ritardo.attesa_ms/args.divisore:g} ms dopo il marcatore "
                   f"delle {ora_log(ritardo.confine_ns):%H:%M} UTC.", flush=True)
-        misure = esegui_processi(args, run_id, servizio_ms, attesa_coda_s / args.divisore,
+        misure, consumi = esegui_processi(args, run_id, servizio_ms, attesa_coda_s / args.divisore,
                                  ritardo=ritardo, raffica=raffica)
         # Le scritture di misura arrivano dopo il completamento di entrambi i consumer.
         with db:
+            db.cursor().executemany("""
+                INSERT INTO replay.risorse_processi (run_id, ruolo, cpu_ms, picco_ram_byte)
+                VALUES (?, ?, ?, ?)
+            """, [(run_id, ruolo, cpu, ram) for ruolo, (cpu, ram) in consumi.items()])
             db.cursor().executemany("""
                 INSERT INTO replay.misure_latenza (
                     run_id, percorso, posizione, evento, chiusura_ns, pianificato_ns, invio_ns,
@@ -697,6 +706,9 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
             verifica_riordino(db, run_id, ritardo, args.consegna_ritardata)
         if raffica:
             verifica_raffica(db, run_id, riferimento_run_id, args)
+        for ruolo, (cpu, ram) in consumi.items():
+            picco = f"{ram / 1024**2:.1f} MiB" if ram is not None else "n.d."
+            print(f"[{ruolo}] CPU {cpu:.0f} ms | picco RAM {picco}")
         stato = "completata"
     except KeyboardInterrupt:
         stato = "interrotta"
@@ -829,13 +841,17 @@ def main():
         configura(args)
         if args.ruolo is None:
             avvia(args)
-        elif args.ruolo == "produttore":
+            return
+        misure = []
+        if args.ruolo == "produttore":
             produci(args)
         else:
             consuma = consuma_eventi if args.ruolo == EVENT_DRIVEN else consuma_finestre
             with closing(apri_archivio()) as db:
                 misure = consuma(args, db)
-            args.file_misure.write_text(json.dumps(misure), encoding="utf-8")
+        if args.file_misure:
+            dati = {"risorse": risorse_processo(), "misure": misure}
+            args.file_misure.write_text(json.dumps(dati), encoding="utf-8")
     except KeyboardInterrupt:
         parser.exit(130, "Replay interrotto. Le transazioni confermate sono consultabili.\n")
     except (OSError, pyodbc.Error, sqlite3.Error, ValueError, RuntimeError, OverflowError) as errore:

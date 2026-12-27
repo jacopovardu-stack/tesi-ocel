@@ -199,3 +199,14 @@ CREATE TABLE replay.configurazioni (
 -- I replay manuali mantengono entrambi i campi a NULL.
 IF COL_LENGTH(N'replay.configurazioni', N'campagna') IS NULL
     ALTER TABLE replay.configurazioni ADD campagna nvarchar(64) NULL, scenario char(1) NULL;
+
+-- CPU cumulata dal lancio, incluso il precaricamento. I picchi dei singoli
+-- processi possono avvenire in momenti diversi e non vanno sommati.
+IF OBJECT_ID(N'replay.risorse_processi', N'U') IS NULL
+CREATE TABLE replay.risorse_processi (
+    run_id bigint NOT NULL REFERENCES replay.esecuzioni_distribuite(run_id),
+    ruolo varchar(16) NOT NULL,
+    cpu_ms float NOT NULL CHECK (cpu_ms >= 0),
+    picco_ram_byte bigint NULL CHECK (picco_ram_byte >= 0),
+    PRIMARY KEY (run_id, ruolo)
+);
