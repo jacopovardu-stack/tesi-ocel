@@ -61,6 +61,20 @@ sui 13 campi confrontati a fine replay. Alla riesecuzione sono rimasti invariati
 i conteggi e gli identificativi dei due consuntivi. La durata del primo caricamento
 non è disponibile. I 349 ms della riesecuzione misurano il controllo di dati già presenti.
 
+## Riesecuzione del caricamento ordini
+
+Sul replay 25 già pubblicato, `tests/misura_logging.ps1` avvia una nuova JVM per prova.
+Dopo una coppia di riscaldamento, sei coppie alternano l'ordine con e senza registro ETL.
+Separando la preparazione del DWH, la mediana del workflow è scesa da 1.127 a 1.016,5 ms
+senza registro e da 1.281 a 1.176,5 ms con registro. Il confronto riguarda due serie locali.
+
+Nella successiva serie diagnostica la differenza mediana appaiata (attivo meno disattivo)
+è stata di 146 ms per il workflow e 280,5 ms per l'intero processo HopRun. Extended Events
+ha acquisito tutti i 14 batch, inclusi i due di riscaldamento. Le due riconciliazioni più lente
+hanno atteso memoria di esecuzione (`RESOURCE_SEMAPHORE`) per 5.395 ms su 5.694 ms con registro
+e 13.065 ms su 13.327 ms senza registro. Le misure includono entrambi i picchi.
+La causa della contesa resta da determinare.
+
 ## Limiti e prossime misure
 
 Il tratto è stato scelto per osservare un’eccezione breve. Otto eventi operativi
