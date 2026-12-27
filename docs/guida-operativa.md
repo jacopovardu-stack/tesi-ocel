@@ -32,7 +32,7 @@ Scegliere una sola delle seguenti opzioni per volta e annotare i run prodotti.
 | Opzione | Effetto |
 | --- | --- |
 | `--confronta-latenza` | Due prove, prima senza servizio simulato e poi con coda FIFO |
-| `--confronta-raffica` | Due prove a parità di servizio, con gli ultimi dieci invii della prima finestra prima distribuiti e poi raggruppati |
+| `--confronta-raffica` | Due prove a parità di servizio, con gli ultimi N invii delle finestre selezionate prima distribuiti e poi raggruppati |
 | `--fuori-ordine` | Ritarda il fallimento della demo oltre la chiusura, richiede il tratto con fallimento e consegna nella prima finestra |
 
 Con `--trasporto ordinario`, `degradato` o `critico` le coppie mediana/P95 teoriche della
@@ -42,7 +42,10 @@ Il seme controlla separatamente servizio e trasporto. Il profilo casuale esclude
 che rimane la prova deterministica. La percentuale conta gli eventi superati da almeno
 un evento successivo sul totale degli eventi live, esclusi i marcatori.
 
-La raffica richiede almeno dieci eventi nella prima finestra. Per il DWH usare `--raw`.
+Con `--confronta-raffica`, il default raggruppa gli ultimi dieci eventi della prima finestra.
+Per ripetere una raffica di cinque eventi in ogni finestra usare `--eventi-raffica 5 --ogni-finestre 1`.
+Con frequenza 2 sono selezionate le finestre 1, 3, 5 e così via. Se una finestra selezionata
+non contiene abbastanza eventi, il confronto si ferma prima di creare le due esecuzioni. Per il DWH usare `--raw`.
 Attendere la verifica di eventi, posizioni dei consumer, stati, movimenti, RAW e OPS.
 Il `run_id` identifica il replay, `--replica` serve per raggruppare le ripetizioni.
 

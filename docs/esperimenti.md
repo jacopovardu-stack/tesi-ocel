@@ -70,6 +70,15 @@ Nel run 29 entrambe le pubblicazioni OPS avvengono dopo la consegna pianificata.
 I 635 secondi storici corrispondono a 5,292 secondi sul PC. Il risultato riguarda
 un solo episodio accelerato e un solo seme.
 
+Con lo stesso profilo degradato e servizio FIFO, il run 30 a invii distribuiti e il
+run 31 con due raffiche da cinque eventi hanno riconciliato 20 eventi e 1.807 stati finali
+ciascuno. L’attesa massima in coda è salita da 1.035 a 2.435 ms e gli eventi fuori
+ordine da 3 a 8. L’anticipo dell’apertura sul lotto è sceso da 5.949 a 2.828 ms.
+Nel run 31 il produttore ha trattenuto il fallimento fino all’ultimo invio della finestra,
+successivo alla consegna pianificata. Il tempo utile residuo era quindi già esaurito.
+Rispetto al run 29 cambia anche la composizione delle raffiche, perché cinque eventi
+raggruppati appartengono alla seconda finestra.
+
 ## Correttezza e ripetibilità
 
 Il confronto della sorgente ha verificato 258.171 righe in 23 tabelle. Nelle due ore

@@ -51,6 +51,11 @@ def configura(args):
     global INIZIO, FINESTRA_NS, DURATA_NS
     if args.fuori_ordine and args.trasporto != "baseline":
         raise ValueError("--fuori-ordine è un caso deterministico separato dal trasporto casuale.")
+    if args.eventi_raffica < 2 or not 0 <= args.ogni_finestre <= 2147483647:
+        raise ValueError("Servono almeno due eventi e una frequenza non negativa entro il limite INT.")
+    if not (args.confronta_raffica or args.invia_raffica) and (
+            args.eventi_raffica != EVENTI_RAFFICA or args.ogni_finestre):
+        raise ValueError("Dimensione e frequenza richiedono --confronta-raffica.")
     if args.replica < 1:
         raise ValueError("Replica non valida.")
     if args.fine <= args.inizio or args.finestra_minuti <= 0:
@@ -138,6 +143,11 @@ def invia_al_broker(indirizzo, invii):
     ])
 
 
+def finestre_raffica(confini, ogni):
+    # La prima finestra è sempre inclusa. Zero conserva la prova storica.
+    return tuple(t for i, t in enumerate(confini) if i == 0 or (ogni and i % ogni == 0))
+
+
 def produci(args):
     piano, contesto = prepara_replay(args.raw)
     storico = [codifica(tempo, evento, contesto) for tempo, evento in piano if tempo < 0]
@@ -153,15 +163,16 @@ def produci(args):
             raise RuntimeError("I consumer non hanno confermato il precaricamento.")
     print(f"[Produttore] Precaricati {len(storico)} eventi. Replay da {INIZIO:%Y-%m-%d %H:%M:%S} UTC.")
     inizio = time.perf_counter_ns()
+    selezionate = set(finestre_raffica(chiusure(), args.ogni_finestre)) if args.invia_raffica else set()
     for fine in chiusure():
         finestra = []
         while arrivi and arrivi[0][0] < fine:
             tempo, evento = arrivi.popleft()
             finestra.append((inizio + round(tempo / args.velocita), codifica(tempo, evento, contesto)))
-        numero_raffica = EVENTI_RAFFICA if args.invia_raffica and fine == chiusura_evento(0) else 0
+        numero_raffica = args.eventi_raffica if fine in selezionate else 0
         separazione = len(finestra) - numero_raffica
         if separazione < 0:
-            raise ValueError("La prima finestra non contiene abbastanza eventi per la raffica.")
+            raise ValueError("La finestra non contiene abbastanza eventi per la raffica.")
         gruppi = [[invio] for invio in finestra[:separazione]]
         if numero_raffica:
             gruppi.append(finestra[separazione:])
@@ -463,7 +474,8 @@ def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, *, ritardo, raffic
         if args.raw:
             comando_produttore.append("--raw")
         if raffica:
-            comando_produttore.append("--invia-raffica")
+            comando_produttore.extend(("--invia-raffica", "--eventi-raffica", str(args.eventi_raffica),
+                                       "--ogni-finestre", str(args.ogni_finestre)))
         prod = subprocess.Popen(comando_produttore)
         risorse.callback(termina, prod)
         processi["produttore"] = prod
@@ -517,24 +529,33 @@ def verifica_riordino(db, run_id, ritardo):
     print(f"[Riordino] Lotto completo pubblicato {ritardo_lotto:.0f} ms dopo la scadenza.")
 
 
-def verifica_raffica(db, run_id, riferimento_run_id):
-    invii = db.execute("""
-        SELECT invio_ns, ingresso_broker_ns FROM replay.misure_latenza
-        WHERE run_id = ? AND percorso = ? AND chiusura_ns = ? AND evento IS NOT NULL
-        ORDER BY posizione DESC OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY
-    """, (run_id, EVENT_DRIVEN, chiusura_evento(0), EVENTI_RAFFICA)).fetchall()
-    if len(invii) != EVENTI_RAFFICA or len({tuple(r) for r in invii}) != 1:
-        raise ValueError("Le misure non confermano un unico invio e ingresso al broker per tutta la raffica.")
+def verifica_raffica(db, run_id, riferimento_run_id, args):
+    confini = finestre_raffica(chiusure(), args.ogni_finestre)
+    # Verifica gli ultimi N eventi di ogni finestra con una sola lettura.
+    righe = db.execute("""
+        WITH invii AS (
+            SELECT chiusura_ns, invio_ns, ingresso_broker_ns,
+                   ROW_NUMBER() OVER (PARTITION BY chiusura_ns ORDER BY posizione DESC) AS indice
+            FROM replay.misure_latenza
+            WHERE run_id=? AND percorso=? AND evento IS NOT NULL
+        )
+        SELECT chiusura_ns, COUNT(*), COUNT(DISTINCT invio_ns), COUNT(DISTINCT ingresso_broker_ns)
+        FROM invii WHERE indice<=? GROUP BY chiusura_ns
+    """, (run_id, EVENT_DRIVEN, args.eventi_raffica))
+    gruppi = {r[0]: tuple(r[1:]) for r in righe}
+    for fine in confini:
+        if gruppi.get(fine) != (args.eventi_raffica, 1, 1):
+            raise ValueError(f"Invio della raffica non confermato alla chiusura {fine}.")
     riferimento, raffica = [
         db.execute("""
-            SELECT evento, servizio_broker_ns FROM replay.misure_latenza
+            SELECT evento, servizio_broker_ns, ritardo_trasporto_ns FROM replay.misure_latenza
             WHERE run_id = ? AND percorso = ? AND evento IS NOT NULL ORDER BY posizione
         """, (prova, EVENT_DRIVEN)).fetchall()
         for prova in (riferimento_run_id, run_id)
     ]
     if riferimento != raffica:
-        raise ValueError("Gli eventi o i tempi di servizio differiscono tra le due prove FIFO.")
-    print(f"[Raffica] Verificati {EVENTI_RAFFICA} eventi con lo stesso istante di ingresso al broker.")
+        raise ValueError("Gli eventi o i tempi di servizio e trasporto differiscono tra le due prove FIFO.")
+    print(f"[Raffica] Verificate {len(confini)} raffiche da {args.eventi_raffica} eventi ciascuna.")
 
 
 def versione_codice():
@@ -585,7 +606,9 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
             db.execute("INSERT INTO replay.profili_riordino VALUES (?, ?, ?, ?)",
                        (run_id, ritardo.evento, ritardo.confine_ns, ritardo.attesa_ms))
         if raffica:
-            db.execute("INSERT INTO replay.profili_raffica VALUES (?, ?, ?)", (run_id, chiusura_evento(0), EVENTI_RAFFICA))
+            db.execute("""INSERT INTO replay.profili_raffica
+                          (run_id, chiusura_ns, numero_eventi, ogni_finestre) VALUES (?, ?, ?, ?)""",
+                       (run_id, chiusura_evento(0), args.eventi_raffica, args.ogni_finestre))
     stato = "errore"
     try:
         print(f"Esecuzione {run_id} | LOGISTICS_DWH.replay")
@@ -637,7 +660,7 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
         if ritardo:
             verifica_riordino(db, run_id, ritardo)
         if raffica:
-            verifica_raffica(db, run_id, riferimento_run_id)
+            verifica_raffica(db, run_id, riferimento_run_id, args)
         stato = "completata"
     except KeyboardInterrupt:
         stato = "interrotta"
@@ -681,8 +704,17 @@ def avvia(args):
     servizio = args.servizio_ms or SERVIZIO_CODA_MS
     if not any(t >= 0 for t, _ in piano):
         raise ValueError("Nessun evento nel periodo selezionato.")
-    if args.confronta_raffica and sum(0 <= t < FINESTRA_NS for t, _ in piano) < EVENTI_RAFFICA:
-        raise ValueError(f"La prima finestra deve contenere almeno {EVENTI_RAFFICA} eventi per la prova.")
+    if args.confronta_raffica:
+        # Validare entrambe le prove prima di riservare un run_id.
+        conteggi = {}
+        for t, _ in piano:
+            if t >= 0:
+                fine = chiusura_evento(t)
+                conteggi[fine] = conteggi.get(fine, 0) + 1
+        for fine in finestre_raffica(chiusure(), args.ogni_finestre):
+            n = conteggi.get(fine, 0)
+            if n < args.eventi_raffica:
+                raise ValueError(f"Finestra fino a {ora_log(fine)}: {n} eventi, richiesti {args.eventi_raffica}.")
     ritardo = None
     if args.fuori_ordine:
         tempo = next((t for t, e in piano if t >= 0 and e.id == FALLIMENTO_DEMO), None)
@@ -733,7 +765,11 @@ def parametri():
     scenari.add_argument("--confronta-latenza", action="store_true",
                          help="Ripete lo stesso tratto con una coda FIFO a tempi di servizio simulati.")
     scenari.add_argument("--confronta-raffica", action="store_true",
-                         help="Confronta l'invio distribuito con una raffica degli ultimi dieci eventi della prima finestra.")
+                         help="Confronta invii distribuiti e raffiche a fine finestra.")
+    parser.add_argument("--eventi-raffica", type=int, default=EVENTI_RAFFICA,
+                        help="Ultimi eventi da inviare insieme in ciascuna finestra scelta (default 10).")
+    parser.add_argument("--ogni-finestre", type=int, default=0,
+                        help="Ripeti ogni N finestre dalla prima (0: solo prima, 1: tutte).")
     scenari.add_argument("--fuori-ordine", action="store_true",
                          help="Ritarda il tentativo di consegna fallito oltre la chiusura della sua finestra.")
     parser.add_argument("--replica", type=int, default=1, help="Numero della replica sperimentale.")

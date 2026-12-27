@@ -2,7 +2,7 @@
 USE LOGISTICS_DWH;
 -- Prima griglia: confronto appaiato. Seconda: episodio comune alle prove elencate.
 DECLARE @prove TABLE (run_id bigint PRIMARY KEY);
-INSERT @prove VALUES (26),(27),(28),(29);
+INSERT @prove VALUES (26),(27),(28),(29),(30),(31);
 DECLARE @apertura nvarchar(128)=N'fail_p-660995_273', @chiusura nvarchar(128)=N'deliver_p-660995';
 DECLARE @prima bigint = 15, @seconda bigint = 16;
 

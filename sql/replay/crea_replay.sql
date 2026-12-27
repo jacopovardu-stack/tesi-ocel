@@ -113,6 +113,12 @@ CREATE TABLE replay.profili_raffica (
     numero_eventi bigint NOT NULL CHECK (numero_eventi > 1)
 );
 
+-- Le prove storiche avevano una sola raffica nella prima finestra.
+-- Un valore positivo ripete la raffica ogni N finestre a partire dalla prima.
+IF COL_LENGTH(N'replay.profili_raffica', N'ogni_finestre') IS NULL
+    ALTER TABLE replay.profili_raffica ADD ogni_finestre int NOT NULL
+        CONSTRAINT DF_raffica_frequenza DEFAULT (0) CHECK (ogni_finestre >= 0);
+
 IF OBJECT_ID(N'replay.misure_latenza', N'U') IS NULL
 CREATE TABLE replay.misure_latenza (
     run_id bigint NOT NULL REFERENCES replay.profili_broker(run_id),
