@@ -1,0 +1,189 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<workflow>
+  <name>inizializza_dwh</name>
+  <name_sync_with_filename>Y</name_sync_with_filename>
+  <description>Installazione delle strutture batch e dimensionali dopo il primo replay.</description>
+  <parameters />
+  <actions>
+    <action>
+      <name>Avvio</name>
+      <type>SPECIAL</type>
+      <repeat>N</repeat>
+      <schedulerType>0</schedulerType>
+      <parallel>N</parallel>
+      <xloc>94</xloc>
+      <yloc>224</yloc>
+      <description>Avviare dopo la creazione dello schema replay.</description>
+    </action>
+    <action>
+      <name>Prepara batch</name>
+      <type>SQL</type>
+      <connection>Logistica</connection>
+      <sqlfromfile>Y</sqlfromfile>
+      <sqlfilename>${PROJECT_HOME}/../sql/batch/crea_consuntivo.sql</sqlfilename>
+      <sqlfilename_encoding>UTF-8</sqlfilename_encoding>
+      <useVariableSubstitution>Y</useVariableSubstitution>
+      <sendOneStatement>Y</sendOneStatement>
+      <parallel>N</parallel>
+      <xloc>278</xloc>
+      <yloc>224</yloc>
+      <description>Predispone le tabelle dei consuntivi e la vista dell’ultima esecuzione. Il calcolo avviene durante la riconciliazione.</description>
+    </action>
+    <action>
+      <name>Procedura SQL</name>
+      <type>SQL</type>
+      <connection>Logistica</connection>
+      <sqlfromfile>Y</sqlfromfile>
+      <sqlfilename>${PROJECT_HOME}/../sql/batch/calcola_consuntivo.sql</sqlfilename>
+      <sqlfilename_encoding>UTF-8</sqlfilename_encoding>
+      <useVariableSubstitution>Y</useVariableSubstitution>
+      <sendOneStatement>Y</sendOneStatement>
+      <parallel>N</parallel>
+      <xloc>462</xloc>
+      <yloc>224</yloc>
+      <description>Definisce batch.CalcolaConsuntivo per i tagli privi di un consuntivo associato.</description>
+    </action>
+    <action>
+      <name>Prepara DWH</name>
+      <type>SQL</type>
+      <connection>Logistica</connection>
+      <sqlfromfile>Y</sqlfromfile>
+      <sqlfilename>${PROJECT_HOME}/../sql/dwh/prepara_dwh.sql</sqlfilename>
+      <sqlfilename_encoding>UTF-8</sqlfilename_encoding>
+      <useVariableSubstitution>Y</useVariableSubstitution>
+      <sendOneStatement>Y</sendOneStatement>
+      <parallel>N</parallel>
+      <xloc>646</xloc>
+      <yloc>224</yloc>
+      <description>Prepara il calendario 2023–2024, FactOrdini e la mappa tra finestre e consuntivi.</description>
+    </action>
+    <action>
+      <name>Verifica strutture</name>
+      <type>SQL</type>
+      <connection>Logistica</connection>
+      <sqlfromfile>Y</sqlfromfile>
+      <sqlfilename>${PROJECT_HOME}/../sql/dwh/verifica_strutture.sql</sqlfilename>
+      <sqlfilename_encoding>UTF-8</sqlfilename_encoding>
+      <useVariableSubstitution>Y</useVariableSubstitution>
+      <sendOneStatement>Y</sendOneStatement>
+      <parallel>N</parallel>
+      <xloc>830</xloc>
+      <yloc>224</yloc>
+      <description>Controlla gli oggetti richiesti dal caricamento e la copertura del calendario.</description>
+    </action>
+    <action>
+      <name>Esito positivo</name>
+      <type>WRITE_TO_LOG</type>
+      <loglevel>Basic</loglevel>
+      <logmessage>Inizializzazione completata. Strutture batch e DWH verificate.</logmessage>
+      <parallel>N</parallel>
+      <xloc>1014</xloc>
+      <yloc>224</yloc>
+      <description>Le strutture sono pronte per carica_ordini.</description>
+    </action>
+    <action>
+      <name>Inizializzazione interrotta</name>
+      <type>ABORT</type>
+      <loglevel>Error</loglevel>
+      <message>Workflow interrotto. Verificare il log della prima azione fallita.</message>
+      <parallel>N</parallel>
+      <xloc>544</xloc>
+      <yloc>440</yloc>
+      <description>Correggere la prima azione fallita e ripetere il setup. Le azioni già confermate restano valide.</description>
+    </action>
+  </actions>
+  <hops>
+    <hop>
+      <from>Avvio</from>
+      <to>Prepara batch</to>
+      <evaluation>Y</evaluation>
+      <unconditional>Y</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Prepara batch</from>
+      <to>Procedura SQL</to>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Prepara batch</from>
+      <to>Inizializzazione interrotta</to>
+      <evaluation>N</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Procedura SQL</from>
+      <to>Prepara DWH</to>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Procedura SQL</from>
+      <to>Inizializzazione interrotta</to>
+      <evaluation>N</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Prepara DWH</from>
+      <to>Verifica strutture</to>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Prepara DWH</from>
+      <to>Inizializzazione interrotta</to>
+      <evaluation>N</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Verifica strutture</from>
+      <to>Esito positivo</to>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Verifica strutture</from>
+      <to>Inizializzazione interrotta</to>
+      <evaluation>N</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+  </hops>
+  <notepads>
+    <notepad>
+      <note>Inizializzazione del Data Warehouse
+
+Eseguire dopo il primo replay e quando cambiano gli script di preparazione. Non richiede RUN_ID.
+Hop crea gli oggetti batch mancanti, aggiorna la procedura di consuntivazione e prepara calendario e tabelle degli ordini.
+La verifica finale controlla la presenza degli oggetti e la copertura del calendario 2023–2024. Gli ordini esistenti restano invariati.
+In caso di errore correggere la causa e ripetere il workflow. Le azioni precedenti possono essere già confermate.</note>
+      <markdown>N</markdown>
+      <notetype>GENERAL</notetype>
+      <fontname>Segoe UI</fontname>
+      <fontsize>11</fontsize>
+      <fontbold>N</fontbold>
+      <fontitalic>N</fontitalic>
+      <fontcolorred>19</fontcolorred>
+      <fontcolorgreen>54</fontcolorgreen>
+      <fontcolorblue>77</fontcolorblue>
+      <backgroundcolorred>228</backgroundcolorred>
+      <backgroundcolorgreen>243</backgroundcolorgreen>
+      <backgroundcolorblue>250</backgroundcolorblue>
+      <bordercolorred>63</bordercolorred>
+      <bordercolorgreen>122</bordercolorgreen>
+      <bordercolorblue>148</bordercolorblue>
+      <xloc>24</xloc>
+      <yloc>18</yloc>
+      <width>1130</width>
+      <height>158</height>
+    </notepad>
+  </notepads>
+</workflow>

@@ -17,7 +17,7 @@
       <repeat>N</repeat>
       <schedulerType>0</schedulerType>
       <parallel>N</parallel>
-      <xloc>42</xloc>
+      <xloc>94</xloc>
       <yloc>224</yloc>
       <description>Usa un replay già concluso. Il workflow non avvia il produttore.</description>
     </action>
@@ -31,7 +31,7 @@
       <successcondition>regexp</successcondition>
       <successwhenvarset>N</successwhenvarset>
       <parallel>N</parallel>
-      <xloc>148</xloc>
+      <xloc>278</xloc>
       <yloc>224</yloc>
       <description>Accetta un RUN_ID positivo di massimo 18 cifre prima di sostituirlo negli script SQL.</description>
     </action>
@@ -45,51 +45,9 @@
       <useVariableSubstitution>Y</useVariableSubstitution>
       <sendOneStatement>Y</sendOneStatement>
       <parallel>N</parallel>
-      <xloc>267</xloc>
+      <xloc>462</xloc>
       <yloc>224</yloc>
       <description>Verifica la connessione TCP, lo stato della prova e la presenza nel RAW degli eventi dei lotti.</description>
-    </action>
-    <action>
-      <name>Prepara batch</name>
-      <type>SQL</type>
-      <connection>Logistica</connection>
-      <sqlfromfile>Y</sqlfromfile>
-      <sqlfilename>${PROJECT_HOME}/../sql/batch/crea_consuntivo.sql</sqlfilename>
-      <sqlfilename_encoding>UTF-8</sqlfilename_encoding>
-      <useVariableSubstitution>Y</useVariableSubstitution>
-      <sendOneStatement>Y</sendOneStatement>
-      <parallel>N</parallel>
-      <xloc>402</xloc>
-      <yloc>224</yloc>
-      <description>Predispone le tabelle dei consuntivi e la vista dell’ultima esecuzione. Il calcolo avviene durante la riconciliazione.</description>
-    </action>
-    <action>
-      <name>Procedura SQL</name>
-      <type>SQL</type>
-      <connection>Logistica</connection>
-      <sqlfromfile>Y</sqlfromfile>
-      <sqlfilename>${PROJECT_HOME}/../sql/batch/calcola_consuntivo.sql</sqlfilename>
-      <sqlfilename_encoding>UTF-8</sqlfilename_encoding>
-      <useVariableSubstitution>Y</useVariableSubstitution>
-      <sendOneStatement>Y</sendOneStatement>
-      <parallel>N</parallel>
-      <xloc>541</xloc>
-      <yloc>224</yloc>
-      <description>Definisce batch.CalcolaConsuntivo per i tagli privi di un consuntivo associato.</description>
-    </action>
-    <action>
-      <name>Prepara DWH</name>
-      <type>SQL</type>
-      <connection>Logistica</connection>
-      <sqlfromfile>Y</sqlfromfile>
-      <sqlfilename>${PROJECT_HOME}/../sql/dwh/prepara_dwh.sql</sqlfilename>
-      <sqlfilename_encoding>UTF-8</sqlfilename_encoding>
-      <useVariableSubstitution>Y</useVariableSubstitution>
-      <sendOneStatement>Y</sendOneStatement>
-      <parallel>N</parallel>
-      <xloc>678</xloc>
-      <yloc>224</yloc>
-      <description>Prepara il calendario 2023–2024, FactOrdini e la mappa tra finestre e consuntivi.</description>
     </action>
     <action>
       <name>Riconcilia e pubblica</name>
@@ -101,7 +59,7 @@
       <useVariableSubstitution>Y</useVariableSubstitution>
       <sendOneStatement>Y</sendOneStatement>
       <parallel>N</parallel>
-      <xloc>832</xloc>
+      <xloc>646</xloc>
       <yloc>224</yloc>
       <description>Per ogni finestra confronta lo stato incrementale con il batch. Pubblica solo lo stato finale o verifica le righe già presenti.</description>
     </action>
@@ -115,7 +73,7 @@
       <useVariableSubstitution>Y</useVariableSubstitution>
       <sendOneStatement>Y</sendOneStatement>
       <parallel>N</parallel>
-      <xloc>989</xloc>
+      <xloc>830</xloc>
       <yloc>224</yloc>
       <description>Verifica la copertura di tutte le finestre e il numero di ordini al taglio finale.</description>
     </action>
@@ -125,7 +83,7 @@
       <loglevel>Basic</loglevel>
       <logmessage>Replay ${RUN_ID} completato. Verifiche per finestra e FactOrdini coerenti.</logmessage>
       <parallel>N</parallel>
-      <xloc>1110</xloc>
+      <xloc>1014</xloc>
       <yloc>224</yloc>
       <description>Registra nel log il completamento delle verifiche per il RUN_ID selezionato.</description>
     </action>
@@ -164,55 +122,13 @@
     </hop>
     <hop>
       <from>Verifica RAW</from>
-      <to>Prepara batch</to>
-      <evaluation>Y</evaluation>
-      <unconditional>N</unconditional>
-      <enabled>Y</enabled>
-    </hop>
-    <hop>
-      <from>Verifica RAW</from>
-      <to>Caricamento interrotto</to>
-      <evaluation>N</evaluation>
-      <unconditional>N</unconditional>
-      <enabled>Y</enabled>
-    </hop>
-    <hop>
-      <from>Prepara batch</from>
-      <to>Procedura SQL</to>
-      <evaluation>Y</evaluation>
-      <unconditional>N</unconditional>
-      <enabled>Y</enabled>
-    </hop>
-    <hop>
-      <from>Procedura SQL</from>
-      <to>Prepara DWH</to>
-      <evaluation>Y</evaluation>
-      <unconditional>N</unconditional>
-      <enabled>Y</enabled>
-    </hop>
-    <hop>
-      <from>Prepara batch</from>
-      <to>Caricamento interrotto</to>
-      <evaluation>N</evaluation>
-      <unconditional>N</unconditional>
-      <enabled>Y</enabled>
-    </hop>
-    <hop>
-      <from>Procedura SQL</from>
-      <to>Caricamento interrotto</to>
-      <evaluation>N</evaluation>
-      <unconditional>N</unconditional>
-      <enabled>Y</enabled>
-    </hop>
-    <hop>
-      <from>Prepara DWH</from>
       <to>Riconcilia e pubblica</to>
       <evaluation>Y</evaluation>
       <unconditional>N</unconditional>
       <enabled>Y</enabled>
     </hop>
     <hop>
-      <from>Prepara DWH</from>
+      <from>Verifica RAW</from>
       <to>Caricamento interrotto</to>
       <evaluation>N</evaluation>
       <unconditional>N</unconditional>
@@ -251,7 +167,7 @@
     <notepad>
       <note>Caricamento degli ordini nel Data Warehouse
 
-RUN_ID identifica un replay completato con acquisizione RAW. Hop verifica gli eventi e prepara le tabelle.
+RUN_ID identifica un replay completato con acquisizione RAW. Al primo utilizzo eseguire prima inizializza_dwh.
 A ogni chiusura SQL Server integra gli stati micro-batch con le informazioni del RAW e li confronta con il consuntivo di OCEL_SOURCE.
 Se tutti i confronti coincidono, pubblica in FactOrdini lo stato finale di ciascun ordine. Al riavvio controlla le righe già presenti.
 Le frecce arancioni portano all’arresto. Se fallisce la verifica finale, i dati sono già stati confermati.</note>

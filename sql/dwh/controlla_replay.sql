@@ -1,8 +1,13 @@
 -- Controllo preliminare in sola lettura. Hop ha già validato il formato di RUN_ID.
--- La connessione deve raggiungere il DWH locale via TCP prima di preparare le tabelle.
+-- La connessione deve raggiungere il DWH locale via TCP prima di riconciliare gli ordini.
 SET NOCOUNT ON;
 IF DB_NAME() <> 'LOGISTICS_DWH' OR CONNECTIONPROPERTY('net_transport') <> 'TCP'
     THROW 51100, 'Controllare database e trasporto JDBC.', 1;
+-- La preparazione è separata dal caricamento. Segnalare subito un setup mancante.
+IF OBJECT_ID(N'batch.CalcolaConsuntivo', N'P') IS NULL
+   OR OBJECT_ID(N'dwh.FactOrdini', N'U') IS NULL
+   OR OBJECT_ID(N'dwh.verifiche_ordini', N'U') IS NULL
+    THROW 51121, 'Eseguire inizializza_dwh e verificare i permessi.', 1;
 DECLARE @run bigint=${RUN_ID};
 
 -- Una prova interrotta o priva di acquisizione RAW non offre una storia completa

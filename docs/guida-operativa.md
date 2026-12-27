@@ -54,12 +54,16 @@ Riavviare Hop dopo l'eventuale aggiunta. Non versionare la DLL.
 
 Dopo il primo replay eseguire una volta in SSMS [registro_etl.sql](../sql/setup/registro_etl.sql).
 Riaprire il progetto Hop per caricare i metadati. La pipeline [registro_etl.hpl](../hop/registro_etl.hpl)
-parte automaticamente all’avvio e alla fine del workflow.
+registra automaticamente avvio e fine di `carica_ordini`. Per il setup consultare il log di Hop.
+
+Eseguire [inizializza_dwh.hwf](../hop/inizializza_dwh.hwf) senza parametri dopo il primo replay e
+quando cambiano gli script di preparazione. Crea gli oggetti mancanti, aggiorna la procedura
+e verifica il calendario. Non migra automaticamente le tabelle esistenti.
 
 Aprire [carica_ordini.hwf](../hop/carica_ordini.hwf), premere il triangolo di avvio e
 inserire il numero del replay nella colonna **Valore** di `RUN_ID`. Il caricamento
 richiede il fattore 60 e chiusure storiche a secondi interi. Il parametro è obbligatorio.
-L’azione **Procedura SQL** crea o aggiorna `batch.CalcolaConsuntivo`, usata anche
+Nel solo workflow di inizializzazione, **Procedura SQL** crea o aggiorna `batch.CalcolaConsuntivo`, usata anche
 dal comando autonomo. L’account deve poter definire la procedura nello schema `batch`.
 
 In `etl.esecuzioni` ogni avvio ha un proprio `id_esecuzione`, collegato alle azioni in

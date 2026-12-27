@@ -48,7 +48,7 @@ Lo script legge il file originale in sola lettura e confronta le 258.171 righe d
 
 Il replay riproduce due ore del 20 febbraio 2024, dalle 15:00 alle 17:00 UTC, in circa un minuto oltre al precaricamento e ai controlli. Senza `--raw` si esegue il confronto tra registro event-driven e micro-batch senza alimentare RAW e OPS.
 
-Attendere il completamento e annotare il `run_id`. Aprire [carica_ordini.hwf](hop/carica_ordini.hwf)
+Attendere il completamento e annotare il `run_id`. Al primo utilizzo eseguire [inizializza_dwh.hwf](hop/inizializza_dwh.hwf) senza parametri. Poi aprire [carica_ordini.hwf](hop/carica_ordini.hwf)
 nel progetto Hop e impostare `RUN_ID` con quel numero. Per il primo avvio seguire la
 [configurazione di Hop](docs/guida-operativa.md#apache-hop).
 

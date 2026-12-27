@@ -17,8 +17,17 @@ class TestProgetto(unittest.TestCase):
 
     def test_workflow(self):
         home = RADICE / "hop"
-        root = ElementTree.parse(home / "carica_ordini.hwf")
-        self.assertEqual([p.text for p in root.findall("parameters/parameter/name")], ["RUN_ID"])
+        self.verifica_flusso(home, "carica_ordini", ["RUN_ID"], "Caricamento interrotto",
+                             ["controlla_replay", "carica_ordini", "verifica_ordini"])
+
+    def test_inizializzazione(self):
+        self.verifica_flusso(RADICE / "hop", "inizializza_dwh", [], "Inizializzazione interrotta",
+                             ["crea_consuntivo", "calcola_consuntivo", "prepara_dwh", "verifica_strutture"])
+
+    def verifica_flusso(self, home, nome, parametri, arresto, script):
+        root = ElementTree.parse(home / (nome + ".hwf"))
+        sql = []
+        self.assertEqual([p.text for p in root.findall("parameters/parameter/name")], parametri)
         actions = {a.findtext("name"): a for a in root.findall("actions/action")}
         edges = {(h.findtext("from"), h.findtext("evaluation")): h.findtext("to")
                  for h in root.findall("hops/hop") if h.findtext("enabled") == "Y"}
@@ -29,13 +38,15 @@ class TestProgetto(unittest.TestCase):
             visited.add(current)
             action = actions[current]
             if current != "Avvio":
-                self.assertEqual(edges[current, "N"], "Caricamento interrotto")
+                self.assertEqual(edges[current, "N"], arresto)
             if action.findtext("type") == "SQL":
                 path = action.findtext("sqlfilename").replace("${PROJECT_HOME}", str(home))
+                sql.append(Path(path).stem)
                 self.assertTrue(Path(path).resolve().is_file(), path)
                 self.assertEqual(action.findtext("sendOneStatement"), "Y")
                 conn = home / "metadata/rdbms" / (action.findtext("connection") + ".json")
                 self.assertEqual(json.loads(conn.read_text(encoding="utf-8"))["name"], action.findtext("connection"))
             current = edges[current, "Y"]
-        self.assertEqual(visited, set(actions) - {"Esito positivo", "Caricamento interrotto"})
-        self.assertEqual(actions["Caricamento interrotto"].findtext("type"), "ABORT")
+        self.assertEqual(sql, script)
+        self.assertEqual(visited, set(actions) - {"Esito positivo", arresto})
+        self.assertEqual(actions[arresto].findtext("type"), "ABORT")

@@ -1,6 +1,6 @@
 -- Schema batch condiviso da Hop e dal comando di consuntivazione.
 -- Prepara gli oggetti mancanti e conserva le esecuzioni precedenti.
--- Il calcolo degli ordini avviene nella successiva azione di riconciliazione.
+-- Il calcolo degli ordini avviene durante la riconciliazione o il consuntivo autonomo.
 USE [LOGISTICS_DWH];
 IF SCHEMA_ID(N'batch') IS NULL EXEC(N'CREATE SCHEMA batch');
 
