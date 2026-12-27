@@ -94,6 +94,18 @@ CREATE TABLE replay.profili_riordino (
     attesa_ms bigint NOT NULL CHECK (attesa_ms > 0)
 );
 
+-- Solo trasporto casuale prima della FIFO. Il seme resta in profili_broker.
+-- I quantili sono teorici e in tempo reale. Le prove precedenti restano valide.
+IF OBJECT_ID(N'replay.profili_trasporto', N'U') IS NULL
+CREATE TABLE replay.profili_trasporto (
+    run_id bigint PRIMARY KEY REFERENCES replay.profili_broker(run_id),
+    profilo varchar(16) NOT NULL,
+    distribuzione varchar(16) NOT NULL,
+    mediana_ms int NOT NULL CHECK (mediana_ms > 0),
+    p95_ms int NOT NULL,
+    CONSTRAINT CK_profili_trasporto_quantili CHECK (p95_ms >= mediana_ms)
+);
+
 IF OBJECT_ID(N'replay.profili_raffica', N'U') IS NULL
 CREATE TABLE replay.profili_raffica (
     run_id bigint PRIMARY KEY REFERENCES replay.profili_broker(run_id),

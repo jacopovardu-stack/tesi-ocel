@@ -17,6 +17,8 @@ ODBC usa `127.0.0.1`, porta `OCEL_PORTA` (1433) e `OCEL_SPN`
 | `--finestra-minuti` | Minuti storici per lotto, intero positivo | 60 |
 | `--velocita` | Accelerazione aggiuntiva rispetto a 60× | 2 |
 | `--servizio-ms MIN MAX` | Intervallo uniforme del servizio FIFO in millisecondi reali | 0–0 nella prova semplice, 350–850 nelle prove con coda |
+| `--trasporto` | Profilo sintetico prima della FIFO, ordinario, degradato o critico | baseline (nessun ritardo) |
+| `--distribuzione` | Legge del trasporto casuale, lognormale o uniforme | lognormale |
 | `--seme` | Seme del generatore dei tempi | 42 |
 | `--replica` | Numero progressivo della ripetizione | 1 |
 
@@ -32,6 +34,13 @@ Scegliere una sola delle seguenti opzioni per volta e annotare i run prodotti.
 | `--confronta-latenza` | Due prove, prima senza servizio simulato e poi con coda FIFO |
 | `--confronta-raffica` | Due prove a parità di servizio, con gli ultimi dieci invii della prima finestra prima distribuiti e poi raggruppati |
 | `--fuori-ordine` | Ritarda il fallimento della demo oltre la chiusura, richiede il tratto con fallimento e consegna nella prima finestra |
+
+Con `--trasporto ordinario`, `degradato` o `critico` le coppie mediana/P95 teoriche della
+lognormale sono rispettivamente 100/500, 500/2.500 e 2.000/10.000 ms reali. L’uniforme
+va da zero al doppio della mediana. Sono ipotesi sintetiche, salvate in `replay.profili_trasporto`.
+Il seme controlla separatamente servizio e trasporto. Il profilo casuale esclude `--fuori-ordine`,
+che rimane la prova deterministica. La percentuale conta gli eventi superati da almeno
+un evento successivo sul totale degli eventi live, esclusi i marcatori.
 
 La raffica richiede almeno dieci eventi nella prima finestra. Per il DWH usare `--raw`.
 Attendere la verifica di eventi, posizioni dei consumer, stati, movimenti, RAW e OPS.

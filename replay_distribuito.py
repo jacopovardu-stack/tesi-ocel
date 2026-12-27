@@ -19,6 +19,7 @@ from tempfile import TemporaryDirectory
 import pyodbc
 
 from ocel import LOGISTICS_DWH, OCEL_SOURCE, SERVER, RADICE, SQL, ops, raw
+from ocel.broker import DISTRIBUZIONI, PROFILI, ritardi_ns
 from ocel.broker import NS, EVENT_DRIVEN, MICRO_BATCH, MS, RitardoTrasporto, richiesta
 from ocel.contesto import Contesto, carica_contesto
 from ocel.motore import (
@@ -48,6 +49,8 @@ def data_utc(testo):
 def configura(args):
     # Ogni processo esegue un solo piano temporale, condiviso tramite la CLI.
     global INIZIO, FINESTRA_NS, DURATA_NS
+    if args.fuori_ordine and args.trasporto != "baseline":
+        raise ValueError("--fuori-ordine è un caso deterministico separato dal trasporto casuale.")
     if args.replica < 1:
         raise ValueError("Replica non valida.")
     if args.fine <= args.inizio or args.finestra_minuti <= 0:
@@ -434,6 +437,7 @@ def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, *, ritardo, raffic
         comando_broker = [
             python, "-u", str(percorso.parent / "ocel" / "broker.py"), "--seme", str(args.seme),
             "--servizio-ms", *map(str, servizio_ms),
+            "--trasporto", args.trasporto, "--distribuzione", args.distribuzione,
         ]
         if ritardo:
             comando_broker.extend(("--trattieni", ritardo.evento, str(ritardo.confine_ns), str(ritardo.attesa_ms)))
@@ -571,6 +575,12 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
                                 [(run_id, EVENT_DRIVEN), (run_id, MICRO_BATCH)])
         db.execute("INSERT INTO replay.profili_broker VALUES (?, ?, ?, ?, ?)",
                    (run_id, riferimento_run_id, *servizio_ms, args.seme))
+        if args.trasporto != "baseline":
+            mediana, p95 = PROFILI[args.trasporto]
+            if args.distribuzione == "uniforme":
+                p95 = mediana * 19 // 10
+            db.execute("INSERT INTO replay.profili_trasporto VALUES (?, ?, ?, ?, ?)",
+                       (run_id, args.trasporto, args.distribuzione, mediana, p95))
         if ritardo:
             db.execute("INSERT INTO replay.profili_riordino VALUES (?, ?, ?, ?)",
                        (run_id, ritardo.evento, ritardo.confine_ns, ritardo.attesa_ms))
@@ -587,6 +597,12 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
             print(f"[Broker] Coda FIFO con servizio {servizio_ms[0]}-{servizio_ms[1]} ms per evento "
                   f"e seme {args.seme}.", flush=True)
         attesa_coda_s = sum(t >= 0 for t, _ in piano) * servizio_ms[1] * MS / NS
+        if args.trasporto != "baseline":
+            # La lognormale non ha limite superiore. Riprodurre il massimo
+            # estratto dal broker evita di troncare la coda della distribuzione.
+            campioni = ritardi_ns(args.trasporto, args.distribuzione, args.seme)
+            attesa_coda_s += max(next(campioni) for t, _ in piano if t >= 0) / NS
+            print(f"[Trasporto] {args.trasporto}, {args.distribuzione}, seme {args.seme}.")
         if ritardo:
             attesa_coda_s += ritardo.attesa_ms * MS / NS
             print(f"[Broker] Trattiene {ritardo.evento} fino a {ritardo.attesa_ms} ms dopo il marcatore "
@@ -605,6 +621,19 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
         if args.raw:
             raw.verifica_raw(run_id, piano, args.contesto)
             ops.verifica(db, run_id, piano)
+        if args.trasporto != "baseline":
+            # Un evento è tardivo se arriva dopo almeno un evento successivo.
+            # Escludere marcatori e seconda copia micro-batch dal denominatore.
+            totale, tardivi = db.execute("""
+                SELECT COUNT(*), SUM(CASE WHEN posizione < massimo THEN 1 ELSE 0 END)
+                FROM (
+                    SELECT posizione, MAX(posizione) OVER (ORDER BY posizione_arrivo
+                        ROWS UNBOUNDED PRECEDING) AS massimo
+                    FROM replay.misure_latenza
+                    WHERE run_id=? AND percorso=? AND evento IS NOT NULL
+                ) arrivi
+            """, (run_id, EVENT_DRIVEN)).fetchone()
+            print(f"[Trasporto] Fuori ordine: {tardivi}/{totale} ({100*tardivi/totale:.1f}%).")
         if ritardo:
             verifica_riordino(db, run_id, ritardo)
         if raffica:
@@ -708,7 +737,11 @@ def parametri():
     scenari.add_argument("--fuori-ordine", action="store_true",
                          help="Ritarda il tentativo di consegna fallito oltre la chiusura della sua finestra.")
     parser.add_argument("--replica", type=int, default=1, help="Numero della replica sperimentale.")
-    parser.add_argument("--seme", type=int, default=42, help="Seme dei tempi di servizio simulati (default 42).")
+    parser.add_argument("--trasporto", choices=PROFILI, default="baseline",
+                        help="Latenza sintetica indipendente prima della FIFO (default baseline).")
+    parser.add_argument("--distribuzione", choices=DISTRIBUZIONI, default="lognormale",
+                        help="Distribuzione della latenza di trasporto.")
+    parser.add_argument("--seme", type=int, default=42, help="Seme del servizio e del trasporto (default 42).")
     parser.add_argument("--raw", action="store_true", help="Acquisizione RAW e aggiornamento OPS nello stesso consumer event-driven.")
     parser.add_argument("--ruolo", choices=("produttore", EVENT_DRIVEN, MICRO_BATCH), help=argparse.SUPPRESS)
     parser.add_argument("--broker", help=argparse.SUPPRESS)

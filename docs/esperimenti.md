@@ -50,6 +50,26 @@ Nel caso fuori ordine il fallimento è arrivato dopo la consegna e dopo il marca
 L’attesa della consegna prima dell’elaborazione è stata di 2.619 ms e il ritardo
 della pubblicazione del lotto di 2.058 ms. Gli intervalli si sovrappongono.
 
+### Visibilità dell'eccezione sul collo p-660995
+
+La seconda griglia di `confronta_latenze.sql` misura le latenze di apertura e chiusura
+dal momento pianificato al commit OPS, includendo il ritardo prima dell'invio.
+La visibilità è il tempo tra i due commit OPS. Il tempo residuo per intervenire
+termina invece alla consegna pianificata e vale zero se l'avviso arriva dopo.
+
+| Run | Trasporto lognormale, seme 42 | Apertura ms | Chiusura ms | Visibilità ms | Anticipo apertura ms¹ |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 26 | Degradato | 770,43 | 1.200,98 | 5.722,21 | 5.756 |
+| 27 | Critico | 7.804,51 | 4.688,53 | 2.175,69 | 2.200 |
+| 28 | Degradato con FIFO | 1.988,74 | 2.622,07 | 5.925,00 | 5.957 |
+| 29 | Degradato con FIFO e raffica | 12.623,59 | 7.357,68 | 25,75 | −17 |
+
+¹ Anticipo sul lotto arrotondato al millisecondo. Nei run 28 e 29 il servizio dura
+350–850 ms. Raggruppando dieci invii, gli eventi fuori ordine passano da 3 a 7 su 20.
+Nel run 29 entrambe le pubblicazioni OPS avvengono dopo la consegna pianificata.
+I 635 secondi storici corrispondono a 5,292 secondi sul PC. Il risultato riguarda
+un solo episodio accelerato e un solo seme.
+
 ## Correttezza e ripetibilità
 
 Il confronto della sorgente ha verificato 258.171 righe in 23 tabelle. Nelle due ore

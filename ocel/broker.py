@@ -2,6 +2,8 @@
 
 import argparse
 import json
+from math import log
+from statistics import NormalDist
 from bisect import bisect_right
 from dataclasses import dataclass
 from heapq import heappop, heappush
@@ -19,6 +21,28 @@ NS = 1_000_000_000
 APRI_HTTP = build_opener(ProxyHandler({}))
 
 
+# Mediana e P95 teorici in millisecondi reali per la lognormale.
+PROFILI = {"baseline": (0, 0), "ordinario": (100, 500),
+           "degradato": (500, 2500), "critico": (2000, 10000)}
+DISTRIBUZIONI = ("lognormale", "uniforme")
+
+
+def ritardi_ns(profilo, distribuzione, seme):
+    # Flusso indipendente dal servizio FIFO, indicizzato in ordine di emissione.
+    rng = Random(f"trasporto:{seme}")
+    mediana, p95 = PROFILI[profilo]
+    if mediana == 0:
+        while True:
+            yield 0
+    if distribuzione == "uniforme":
+        # Stessa mediana, coda diversa: il P95 uniforme è 1,9 volte la mediana.
+        while True:
+            yield round(rng.uniform(0, 2 * mediana) * MS)
+    sigma = log(p95 / mediana) / NormalDist().inv_cdf(0.95)
+    while True:
+        yield round(rng.lognormvariate(log(mediana), sigma) * MS)
+
+
 @dataclass(frozen=True)
 class RitardoTrasporto:
     evento: str
@@ -34,12 +58,18 @@ def richiesta(indirizzo, percorso, dati=None):
 
 
 class Broker(ThreadingHTTPServer):
-    def __init__(self, servizio_ms=(0, 0), seme=42, ritardo=None):
+    def __init__(self, servizio_ms=(0, 0), seme=42, ritardo=None, *,
+                 trasporto="baseline", distribuzione="lognormale"):
+        if ritardo and trasporto != "baseline":
+            raise ValueError("Il ritardo dimostrativo esclude il trasporto casuale.")
         super().__init__(("127.0.0.1", 0), Richieste)
         self.messaggi = []
         self.chiusure = []
         self.fine_servizio_ns = 0
         self.in_transito = []
+        self.arrivi = []
+        self.trasporto = trasporto != "baseline"
+        self.ritardi = ritardi_ns(trasporto, distribuzione, seme)
         self.consegne = []
         self.prefisso_disponibile = 0
         self.disponibili_oltre_prefisso = set()
@@ -58,6 +88,17 @@ class Broker(ThreadingHTTPServer):
                 servizio = 0
                 if "invio_ns" in messaggio and "evento" in messaggio:
                     servizio = self.generatore.randint(*self.servizio_ms) * MS
+                # La ricezione HTTP resta osservabile. Solo gli eventi live
+                # subiscono trasporto simulato, mai storico o marcatori.
+                if self.trasporto and "invio_ns" in messaggio:
+                    ritardo = next(self.ritardi) if "evento" in messaggio else 0
+                    messaggio.update(posizione=posizione, ingresso_broker_ns=ingresso,
+                                     servizio_broker_ns=servizio, ritardo_trasporto_ns=ritardo)
+                    self.messaggi.append(messaggio)
+                    heappush(self.arrivi, (ingresso + ritardo, posizione))
+                    if "chiusura_ns" in messaggio:
+                        self.chiusure.append(posizione)
+                    continue
                 disponibile = max(ingresso, self.fine_servizio_ns) + servizio
                 self.fine_servizio_ns = disponibile
                 messaggio["posizione"] = posizione
@@ -91,6 +132,14 @@ class Broker(ThreadingHTTPServer):
         self.posizione_trattenuta = None
 
     def rendi_disponibili(self, adesso):
+        # Assegnare il servizio solo dopo l'arrivo: un invio successivo
+        # può superare uno precedente ancora in viaggio. A parità vince la sorgente.
+        while self.arrivi and self.arrivi[0][0] <= adesso:
+            arrivo, posizione = heappop(self.arrivi)
+            m = self.messaggi[posizione - 1]
+            self.fine_servizio_ns = max(arrivo, self.fine_servizio_ns) + m["servizio_broker_ns"]
+            m["disponibile_broker_ns"] = self.fine_servizio_ns
+            heappush(self.in_transito, (self.fine_servizio_ns, posizione))
         while self.in_transito and self.in_transito[0][0] <= adesso:
             _, posizione = heappop(self.in_transito)
             messaggio = self.messaggi[posizione - 1]
@@ -120,6 +169,8 @@ class Broker(ThreadingHTTPServer):
                 if messaggi:
                     return messaggi
                 attendi_fino = scadenza
+                if self.arrivi:
+                    attendi_fino = min(attendi_fino, self.arrivi[0][0])
                 if self.in_transito:
                     attendi_fino = min(attendi_fino, self.in_transito[0][0])
                 residuo = attendi_fino - adesso
@@ -176,6 +227,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--servizio-ms", nargs=2, type=int, default=(0, 0), metavar=("MIN", "MAX"))
     parser.add_argument("--seme", type=int, default=42)
+    parser.add_argument("--trasporto", choices=PROFILI, default="baseline")
+    parser.add_argument("--distribuzione", choices=DISTRIBUZIONI, default="lognormale")
     parser.add_argument("--trattieni", nargs=3, metavar=("EVENTO", "CONFINE_NS", "ATTESA_MS"))
     args = parser.parse_args()
     minimo, massimo = args.servizio_ms
@@ -190,7 +243,8 @@ if __name__ == "__main__":
             parser.error("Il confine e l'attesa devono essere interi.")
         if ritardo.confine_ns <= 0 or ritardo.attesa_ms <= 0:
             parser.error("Il confine e l'attesa devono essere maggiori di zero.")
-    with Broker(args.servizio_ms, args.seme, ritardo) as broker:
+    with Broker(args.servizio_ms, args.seme, ritardo, trasporto=args.trasporto,
+                distribuzione=args.distribuzione) as broker:
         host, porta = broker.server_address
         print(f"http://{host}:{porta}", flush=True)
         broker.serve_forever()
