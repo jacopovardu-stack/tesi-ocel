@@ -1,10 +1,23 @@
--- Confronto in sola lettura. Usare due prove dello stesso periodo e alla stessa velocità.
+-- Selezionare una campagna oppure lasciare NULL e indicare uno o due replay.
+-- Per una singola prova impostare @seconda a NULL. Tutte le durate sono in ms reali.
 USE LOGISTICS_DWH;
--- Prima griglia: confronto appaiato. Seconda: episodio comune alle prove elencate.
+DECLARE @campagna nvarchar(64) = NULL, @prima bigint = 94, @seconda bigint = NULL;
 DECLARE @prove TABLE (run_id bigint PRIMARY KEY);
-INSERT @prove VALUES (26),(27),(28),(29),(30),(31);
-DECLARE @apertura nvarchar(128)=N'fail_p-660995_273', @chiusura nvarchar(128)=N'deliver_p-660995';
-DECLARE @prima bigint = 15, @seconda bigint = 16;
+INSERT @prove
+SELECT r.run_id
+FROM replay.esecuzioni_distribuite r
+JOIN replay.configurazioni c ON c.run_id=r.run_id
+WHERE r.stato='completata' AND (
+    (@campagna IS NULL AND r.run_id IN (@prima,@seconda)) OR c.campagna=@campagna
+);
+IF NOT EXISTS (SELECT 1 FROM @prove)
+   OR (@campagna IS NULL AND (SELECT COUNT(*) FROM @prove) <> IIF(@seconda IS NULL,1,2))
+    THROW 51210, 'Verificare gli ID e il completamento delle prove.', 1;
+IF (SELECT COUNT(*) FROM (
+    SELECT DISTINCT inizio_log_utc, fine_log_utc, fattore_replay, velocita
+    FROM replay.esecuzioni_distribuite r JOIN @prove p ON p.run_id=r.run_id
+) periodi) <> 1
+    THROW 51211, 'Confrontare lo stesso periodo e la stessa accelerazione.', 1;
 
 -- Una coppia per evento pubblicato da entrambi i percorsi, anche per colli condivisi.
 WITH coppie AS (
@@ -16,12 +29,12 @@ WITH coppie AS (
     JOIN replay.latenze_replay m ON m.run_id = e.run_id
         AND m.posizione = e.posizione AND m.evento = e.evento
     JOIN replay.esecuzioni_distribuite r ON r.run_id = e.run_id
-    WHERE e.run_id IN (@prima, @seconda) AND r.stato = 'completata'
+    WHERE e.run_id IN (SELECT run_id FROM @prove) AND r.stato = 'completata'
       AND e.percorso = 'event-driven' AND m.percorso = 'micro-batch'
       AND e.invio_a_pubblicazione_ms IS NOT NULL AND m.invio_a_pubblicazione_ms IS NOT NULL
 ), comuni AS (
     SELECT c.* FROM coppie c
-    WHERE EXISTS (SELECT 1 FROM coppie a WHERE a.run_id <> c.run_id AND a.evento = c.evento)
+    WHERE (SELECT COUNT(DISTINCT a.run_id) FROM coppie a WHERE a.evento=c.evento) = (SELECT COUNT(*) FROM @prove)
 ), statistiche AS (
     SELECT *,
         PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY anticipo_ms) OVER (PARTITION BY run_id) AS mediana,
@@ -39,30 +52,24 @@ FROM statistiche
 GROUP BY run_id
 ORDER BY run_id;
 
--- Il tempo pianificato comprende il trattenimento prima della raffica.
--- Un valore positivo dell'anticipo indica che OPS precede il micro-batch.
--- Una pubblicazione mancante lascia NULL il relativo indicatore.
-;WITH episodio AS (
-    SELECT p.run_id, m.evento, m.pianificato_ns, m.invio_ns,
-           m.pubblicazione_ns AS ops_ns, b.pubblicazione_ns AS lotto_ns
-    FROM @prove p
-    JOIN replay.esecuzioni_distribuite r ON r.run_id=p.run_id AND r.stato='completata'
-    JOIN replay.misure_latenza m ON m.run_id=p.run_id AND m.percorso='event-driven'
-        AND m.evento IN (@apertura,@chiusura)
-    LEFT JOIN replay.misure_latenza b ON b.run_id=p.run_id AND b.percorso='micro-batch'
-        AND b.posizione=m.posizione AND b.evento=m.evento
-)
-SELECT p.run_id,
-    ROUND((a.ops_ns-a.pianificato_ns)/1000000.0,2) AS apertura_ms,
-    ROUND((c.ops_ns-c.pianificato_ns)/1000000.0,2) AS chiusura_ms,
-    ROUND((a.ops_ns-a.invio_ns)/1000000.0,2) AS apertura_da_invio_ms,
-    ROUND((a.lotto_ns-a.ops_ns)/1000000.0,2) AS anticipo_apertura_ms,
-    ROUND((c.lotto_ns-c.ops_ns)/1000000.0,2) AS anticipo_chiusura_ms,
-    ROUND((c.ops_ns-a.ops_ns)/1000000.0,2) AS visibilita_ms,
-    -- Tempo residuo prima della consegna simulata, anche se OPS chiude in ritardo.
-    ROUND(CASE WHEN a.ops_ns>=c.pianificato_ns THEN 0
-               ELSE (c.pianificato_ns-a.ops_ns)/1000000.0 END,2) AS tempo_residuo_ms
+-- Una riga per episodio RAW, indipendentemente dal numero di ordini.
+-- Se uno dei due estremi cade fuori dal replay la relativa misura resta NULL.
+SELECT p.run_id, cfg.scenario, cfg.replica, cfg.finestra_minuti, x.package_id AS collo,
+    x.evento_apertura, x.evento_chiusura,
+    ROUND((a.pubblicazione_ns-a.pianificato_ns)/1000000.0,2) AS apertura_ms,
+    ROUND((c.pubblicazione_ns-c.pianificato_ns)/1000000.0,2) AS chiusura_ms,
+    ROUND((a.pubblicazione_ns-a.invio_ns)/1000000.0,2) AS apertura_da_invio_ms,
+    ROUND((ma.pubblicazione_ns-a.pubblicazione_ns)/1000000.0,2) AS anticipo_apertura_ms,
+    ROUND((mc.pubblicazione_ns-c.pubblicazione_ns)/1000000.0,2) AS anticipo_chiusura_ms,
+    ROUND((c.pubblicazione_ns-a.pubblicazione_ns)/1000000.0,2) AS visibilita_ms,
+    ROUND(CASE WHEN a.pubblicazione_ns>=c.pianificato_ns THEN 0
+               ELSE (c.pianificato_ns-a.pubblicazione_ns)/1000000.0 END,2) AS tempo_residuo_ms
 FROM @prove p
-LEFT JOIN episodio a ON a.run_id=p.run_id AND a.evento=@apertura
-LEFT JOIN episodio c ON c.run_id=p.run_id AND c.evento=@chiusura
-ORDER BY p.run_id;
+JOIN replay.configurazioni cfg ON cfg.run_id=p.run_id
+JOIN ops.eccezioni_consegna x ON x.run_id=p.run_id
+LEFT JOIN replay.misure_latenza a ON a.run_id=p.run_id AND a.evento=x.evento_apertura AND a.percorso='event-driven'
+LEFT JOIN replay.misure_latenza c ON c.run_id=p.run_id AND c.evento=x.evento_chiusura AND c.percorso='event-driven'
+LEFT JOIN replay.misure_latenza ma ON ma.run_id=p.run_id AND ma.posizione=a.posizione AND ma.percorso='micro-batch'
+LEFT JOIN replay.misure_latenza mc ON mc.run_id=p.run_id AND mc.posizione=c.posizione AND mc.percorso='micro-batch'
+WHERE a.evento IS NOT NULL OR c.evento IS NOT NULL
+ORDER BY x.package_id, cfg.replica, cfg.finestra_minuti, p.run_id;

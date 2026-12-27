@@ -79,6 +79,16 @@ Per la demo imposta `@run` in [verifica_demo.sql](tests/verifica_demo.sql). Sono
 - Test locali con SQLite originale e senza Hop in PowerShell tramite `.\.venv\Scripts\python.exe -m unittest discover`.
 - Per le opzioni del replay usa `.\.venv\Scripts\python.exe replay_distribuito.py --help`. Per una nuova campagna esegui `.\.venv\Scripts\python.exe campagna.py --nome demo02`. Controlla spazio e tempi prima di aggiungere `--avvia`. Aggiungi `--repliche 1` per iniziare con 12 prove. Usa un processo alla volta. Ripeti lo stesso comando a codice invariato per completare le prove mancanti. Hop resta separato.
 
+### Confrontare le frequenze
+
+Con il virtualenv attivo, questo comando prepara tre prove dello stesso periodo senza ritardi artificiali. Aggiungi `--avvia` per eseguirle. Usa un nome distinto per ogni periodo o piano.
+
+```powershell
+python campagna.py --nome novembre01 --inizio 2023-11-22T13:00:00Z --fine 2023-11-22T15:00:00Z --confronta-finestre --repliche 1
+```
+
+Il riepilogo confronta l’anticipo di OPS sul micro-batch per evento a 15, 30 e 60 minuti. Un valore positivo indica che OPS arriva prima. Per i dettagli imposta `@campagna` in [confronta_latenze.sql](sql/verifiche/confronta_latenze.sql). Senza `--confronta-finestre` restano gli scenari A–F, che richiedono abbastanza eventi per le raffiche.
+
 <details>
 <summary>Verifica e recupero di OPS dopo un’interruzione</summary>
 

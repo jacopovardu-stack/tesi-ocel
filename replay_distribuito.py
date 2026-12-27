@@ -23,20 +23,17 @@ from ocel.broker import DISTRIBUZIONI, PROFILI, ritardi_ns
 from ocel.broker import NS, EVENT_DRIVEN, MICRO_BATCH, MS, RitardoTrasporto, richiesta
 from ocel.contesto import Contesto, carica_contesto
 from ocel.motore import (
-    Evento, Motore, leggi_eventi, normalizza_stati, utc,
+    CONSEGNA, FALLIMENTO, Evento, Motore, leggi_eventi, normalizza_stati, utc,
 )
 
 
 INIZIO_DEMO = datetime(2024, 2, 20, 15, tzinfo=timezone.utc)
 FATTORE_REPLAY = 60
 FINE_DEMO = INIZIO_DEMO + timedelta(hours=2)
-ORDINE_DEMO = "o-991728"
-CONSEGNA_DEMO = "deliver_p-660995"
 CONTROLLO_SQLITE = SQL / "verifiche" / "verifica_replay.sqlite.sql"
 SERVIZIO_BASE_MS = (0, 0)
 SERVIZIO_CODA_MS = (350, 850)
 EVENTI_RAFFICA = 10
-FALLIMENTO_DEMO = "fail_p-660995_273"
 
 
 def data_utc(testo):
@@ -221,8 +218,8 @@ def messaggi_in_sequenza(indirizzo):
         ricevuti += len(messaggi)
         for messaggio in messaggi:
             posizione = messaggio["posizione"]
-            if posizione > prossimo and messaggio.get("evento") == CONSEGNA_DEMO:
-                print(f"[Event-driven] Consegna {CONSEGNA_DEMO} ricevuta e messa in attesa "
+            if posizione > prossimo and messaggio.get("tipo") == CONSEGNA:
+                print(f"[Event-driven] Consegna {messaggio['evento']} ricevuta e messa in attesa "
                       f"della posizione {prossimo}.")
             pendenti[posizione] = (messaggio, ricezione)
             while prossimo in pendenti:
@@ -296,10 +293,12 @@ def consuma_eventi(args, db):
             if args.raw:
                 esito = "RAW + OPS" if pubblicazione is not None else "RAW"
                 print(f"[{esito}] {messaggio['evento']} | {len(messaggio['relazioni'])} relazioni evento-oggetto")
-        for cambio in movimenti:
-            if cambio.ordine == ORDINE_DEMO:
-                print(f"[Event-driven] {utc(messaggio['storico_utc']):%H:%M:%S} UTC | "
-                      f"{cambio.ordine} | {cambio.movimento} eccezione sul collo {messaggio['oggetto']}")
+        # Un collo condiviso genera più movimenti, ma un solo avviso a video.
+        if movimenti:
+            ordini = ", ".join(sorted(c.ordine for c in movimenti))
+            print(f"[Event-driven] {utc(messaggio['storico_utc']):%H:%M:%S} UTC | "
+                  f"{movimenti[0].movimento} sul collo {messaggio['oggetto']} | {ordini}")
+        # Il marcatore finale non ha movimenti. Restituire le misure anche a lotto vuoto.
         if messaggio.get("chiusura_ns") == DURATA_NS:
             return misure
 
@@ -320,9 +319,12 @@ def consuma_finestre(args, db):
         messaggi = [m for m in lotto if "evento" in m]
         chiusura = confine["chiusura_ns"]
         stati = {}
+        coinvolti = set()
         for messaggio in messaggi:
             for cambio in applica(motore, messaggio):
                 stati[cambio.ordine] = cambio.stato.valori_sql()
+                if chiusura and cambio.movimento:
+                    coinvolti.add(cambio.ordine)
         posizione = confine["posizione"]
         with db:
             db.execute("INSERT INTO replay.finestre_micro_batch VALUES (?, ?, ?, ?, ?, ?)", (
@@ -346,9 +348,9 @@ def consuma_finestre(args, db):
             )
             print(f"[Micro-batch] {ora_log(chiusura):%Y-%m-%d %H:%M:%S} UTC | "
                   f"{len(messaggi)} eventi nel lotto, {len(stati)} ordini aggiornati")
-        if ORDINE_DEMO in stati:
-            previsti, consegnati, *_ = stati[ORDINE_DEMO]
-            print(f"[Micro-batch] {ORDINE_DEMO}: {consegnati}/{previsti} articoli consegnati")
+        for ordine in sorted(coinvolti):
+            previsti, consegnati, *_ = stati[ordine]
+            print(f"[Micro-batch] {ordine}: {consegnati}/{previsti} articoli consegnati")
         if chiusura == DURATA_NS:
             return misure
 
@@ -510,12 +512,27 @@ def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, *, ritardo, raffic
         ]
 
 
-def verifica_riordino(db, run_id, ritardo):
+def coppia_riordino(piano):
+    # Per dimostrare il sorpasso servono entrambi gli eventi nello stesso lotto.
+    tentativi = {}
+    for tempo, evento in piano:
+        if tempo < 0:
+            continue
+        confine = chiusura_evento(tempo)
+        chiave = (confine, evento.oggetto)
+        if evento.tipo == FALLIMENTO:
+            tentativi.setdefault(chiave, evento.id)
+        elif evento.tipo == CONSEGNA and chiave in tentativi:
+            return RitardoTrasporto(tentativi[chiave], confine, 2000), evento.id
+    raise ValueError("Per --fuori-ordine servono fallimento e consegna dello stesso collo nella stessa finestra.")
+
+
+def verifica_riordino(db, run_id, ritardo, id_consegna):
     eventi = {r[0]: r[1:] for r in db.execute("""
         SELECT evento, posizione, posizione_arrivo, disponibile_broker_ns, ricezione_ns,
                inizio_elaborazione_ns, pubblicazione_ns
         FROM replay.misure_latenza WHERE run_id = ? AND percorso = ? AND evento IN (?, ?)
-    """, (run_id, EVENT_DRIVEN, ritardo.evento, CONSEGNA_DEMO))}
+    """, (run_id, EVENT_DRIVEN, ritardo.evento, id_consegna))}
     lotto = db.execute("""
         SELECT posizione, posizione_arrivo, pianificato_ns, ricezione_ns, pubblicazione_ns
         FROM replay.misure_latenza WHERE run_id = ? AND percorso = ? AND chiusura_ns = ? AND evento IS NULL
@@ -525,7 +542,7 @@ def verifica_riordino(db, run_id, ritardo):
     fallimento, arrivo_fallimento, disponibile_fallimento, ricevuto_fallimento, _, scritto_fallimento = (
         eventi[ritardo.evento]
     )
-    consegna, arrivo_consegna, _, ricevuta_consegna, avvio_consegna, scritta_consegna = eventi[CONSEGNA_DEMO]
+    consegna, arrivo_consegna, _, ricevuta_consegna, avvio_consegna, scritta_consegna = eventi[id_consegna]
     confine, arrivo_confine, scadenza_lotto, ricevuto_lotto, scritto_lotto = lotto
     if not (fallimento < consegna < confine and arrivo_consegna < arrivo_confine < arrivo_fallimento):
         raise ValueError("Il broker non ha consegnato i messaggi nell'ordine previsto dalla perturbazione.")
@@ -677,7 +694,7 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
             """, (run_id, EVENT_DRIVEN)).fetchone()
             print(f"[Trasporto] Fuori ordine: {tardivi}/{totale} ({100*tardivi/totale:.1f}%).")
         if ritardo:
-            verifica_riordino(db, run_id, ritardo)
+            verifica_riordino(db, run_id, ritardo, args.consegna_ritardata)
         if raffica:
             verifica_raffica(db, run_id, riferimento_run_id, args)
         stato = "completata"
@@ -700,21 +717,34 @@ def stampa_confronto(db, prove):
         """, (run_id, EVENT_DRIVEN)).fetchone()
         print(f"[Latenze reali] Run {run_id}, {scenario}, {accodati} eventi su {eventi} in attesa in coda. "
               f"Attesa massima {attesa_massima:.0f} ms.")
-        for movimento, coda, servizio, avviso, anticipo in db.execute("""
-            SELECT r.movimento, e.coda_broker_ms, e.servizio_broker_ms, e.invio_a_pubblicazione_ms,
+        for _, collo, movimento, coda, servizio, avviso, anticipo in db.execute("""
+            SELECT DISTINCT r.posizione, r.collo, r.movimento, e.coda_broker_ms, e.servizio_broker_ms, e.invio_a_pubblicazione_ms,
                    m.invio_a_pubblicazione_ms - e.invio_a_pubblicazione_ms
             FROM replay.registro_eccezioni r
             JOIN replay.latenze_replay e ON e.run_id = r.run_id AND e.posizione = r.posizione AND e.percorso = ?
             JOIN replay.latenze_replay m ON m.run_id = r.run_id AND m.posizione = r.posizione AND m.percorso = ?
-            WHERE r.run_id = ? AND r.ordine = ? ORDER BY r.posizione
-        """, (EVENT_DRIVEN, MICRO_BATCH, run_id, ORDINE_DEMO)):
-            print(f"  {movimento}: coda {coda:.0f} ms, servizio {servizio:.0f} ms, "
+            WHERE r.run_id = ? ORDER BY r.posizione
+        """, (EVENT_DRIVEN, MICRO_BATCH, run_id)):
+            print(f"  {collo} | {movimento}: coda {coda:.0f} ms, servizio {servizio:.0f} ms, "
                   f"avviso dopo {avviso:.0f} ms, anticipo sul lotto {anticipo:.0f} ms")
         for chiusura, ritardo in db.execute("""
             SELECT chiusura_ns, pianificato_a_pubblicazione_ms FROM replay.latenze_replay
             WHERE run_id = ? AND percorso = ? AND evento IS NULL ORDER BY chiusura_ns
         """, (run_id, MICRO_BATCH)):
             print(f"  lotto delle {ora_log(chiusura):%Y-%m-%d %H:%M:%S} UTC pubblicato {ritardo:.0f} ms dopo il confine previsto")
+
+
+def valida_raffiche(args, piano):
+    # Validare entrambe le prove prima di riservare un run_id.
+    conteggi = {}
+    for t, _ in piano:
+        if t >= 0:
+            fine = chiusura_evento(t)
+            conteggi[fine] = conteggi.get(fine, 0) + 1
+    for fine in finestre_raffica(chiusure(), args.ogni_finestre):
+        n = conteggi.get(fine, 0)
+        if n < args.eventi_raffica:
+            raise ValueError(f"Finestra fino a {ora_log(fine)}: {n} eventi, richiesti {args.eventi_raffica}.")
 
 
 def avvia(args, *, riferimento_raffica=None):
@@ -724,28 +754,10 @@ def avvia(args, *, riferimento_raffica=None):
     if not any(t >= 0 for t, _ in piano):
         raise ValueError("Nessun evento nel periodo selezionato.")
     if args.confronta_raffica:
-        # Validare entrambe le prove prima di riservare un run_id.
-        conteggi = {}
-        for t, _ in piano:
-            if t >= 0:
-                fine = chiusura_evento(t)
-                conteggi[fine] = conteggi.get(fine, 0) + 1
-        for fine in finestre_raffica(chiusure(), args.ogni_finestre):
-            n = conteggi.get(fine, 0)
-            if n < args.eventi_raffica:
-                raise ValueError(f"Finestra fino a {ora_log(fine)}: {n} eventi, richiesti {args.eventi_raffica}.")
+        valida_raffiche(args, piano)
     ritardo = None
     if args.fuori_ordine:
-        tempo = next((t for t, e in piano if t >= 0 and e.id == FALLIMENTO_DEMO), None)
-        if tempo is None:
-            raise ValueError("Manca il fallimento dimostrativo nel periodo.")
-        ritardo = RitardoTrasporto(FALLIMENTO_DEMO, chiusura_evento(tempo), 2000)
-    if ritardo:
-        eventi_finestra = {e.id: i for i, (t, e) in enumerate(piano) if 0 <= t < ritardo.confine_ns}
-        posizione_fallimento = eventi_finestra.get(ritardo.evento)
-        posizione_consegna = eventi_finestra.get(CONSEGNA_DEMO)
-        if posizione_fallimento is None or posizione_consegna is None or posizione_fallimento >= posizione_consegna:
-            raise ValueError("Il tratto OCEL deve contenere il tentativo fallito seguito dalla consegna del collo dimostrativo.")
+        ritardo, args.consegna_ritardata = coppia_riordino(piano)
     with closing(apri_archivio()) as db:
         with db:
             db.execute((SQL / "replay/crea_replay.sql").read_text(encoding="utf-8"))

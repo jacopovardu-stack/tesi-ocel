@@ -1,7 +1,9 @@
 import unittest
 from itertools import islice
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+import campagna
+import replay_distribuito as replay
 from ocel.broker import Broker, MS, RitardoTrasporto, ritardi_ns
 
 
@@ -60,3 +62,35 @@ class TestTrasporto(unittest.TestCase):
         self.assertTrue(all(0 <= t <= 200 * MS for t in valori))
         with self.assertRaises(ValueError):
             Broker(ritardo=RitardoTrasporto("A", 1, 20), trasporto="critico")
+
+    def test_piano_finestre(self):
+        inizio = replay.data_utc("2023-11-22T13:00:00Z")
+        fine = replay.data_utc("2023-11-22T15:00:00Z")
+        prove = list(campagna.piano("novembre", 2, inizio, fine, finestre=True))
+        self.assertEqual([a.finestra_minuti for a in prove], [15, 30, 60, 60, 30, 15])
+        self.assertTrue(all((a.inizio, a.fine, a.trasporto) == (inizio, fine, "baseline") for a in prove))
+        self.assertEqual(len(list(campagna.piano("demo", 5))), 60)
+
+    def test_riordino_richiede_stesso_collo_e_lotto(self):
+        def evento(nome, tipo, collo):
+            return replay.Evento(nome, tipo, replay.INIZIO_DEMO, (), collo)
+        prova = [(0, evento("a", replay.FALLIMENTO, "p1")),
+                 (1, evento("b", replay.CONSEGNA, "p2")),
+                 (11, evento("c", replay.CONSEGNA, "p1"))]
+        with patch.object(replay, "FINESTRA_NS", 10, create=True), patch.object(replay, "DURATA_NS", 30, create=True):
+            with self.assertRaises(ValueError):
+                replay.coppia_riordino(prova)
+            prova.insert(2, (2, evento("d", replay.CONSEGNA, "p1")))
+            ritardo, consegna = replay.coppia_riordino(prova)
+            self.assertEqual((ritardo.evento, consegna), ("a", "d"))
+
+    def test_consumer_termina_sull_ultimo_marcatore(self):
+        args = replay.parametri().parse_args(["--run-id", "1"])
+        db = MagicMock()
+        marcatori = [{"posizione": i, "chiusura_ns": i - 1} for i in range(1, 10)]
+        # Dopo l'ottava finestra il broker non invierà altri messaggi.
+        with patch.object(replay, "DURATA_NS", 8, create=True), patch.object(
+            replay, "richiesta", side_effect=[marcatori, AssertionError("Lettura oltre la fine")]
+        ):
+            self.assertEqual(replay.consuma_eventi(args, db), [])
+        self.assertEqual(db.execute.call_args.args[1], (9, 1, replay.EVENT_DRIVEN))
