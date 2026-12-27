@@ -7,8 +7,8 @@ Eseguire i comandi PowerShell dalla radice del repository.
 
 ODBC usa `127.0.0.1`, porta `OCEL_PORTA` (1433) e `OCEL_SPN`
 (predefinito `MSSQLSvc/<nome PC>:<porta>`). La fiducia nel certificato locale
-è una scelta limitata al banco di prova. Il comando di importazione su una copia
-già presente confronta le righe con SQLite senza ricaricarle.
+è una scelta limitata al banco di prova. Per confrontare la copia SQL con SQLite senza inizializzare un database vuoto usare
+`.\.venv\Scripts\python.exe importa_ocel.py --solo-verifica`.
 
 | Parametro | Significato | Predefinito |
 | --- | --- | --- |
@@ -43,8 +43,7 @@ Registrare la cartella `hop` come progetto `tesi-ocel`. Selezionare l’ambiente
 con le variabili indicate sotto e la configurazione di esecuzione `local`.
 La connessione Logistica usa `localhost`, `DB_PORT=1433` e `DB_NAME=LOGISTICS_DWH`.
 Il driver usa l’autenticazione integrata Windows. In questa configurazione
-`serverSpn` è impostato direttamente nelle opzioni JDBC. Il parametro
-`SPN_HOST` del workflow non modifica questo valore.
+`serverSpn` è impostato direttamente nelle opzioni JDBC. Su un altro PC verificare il nome host e la porta nello SPN.
 La validazione del certificato è disattivata per lo sviluppo su loopback.
 Il driver Microsoft incluso in Hop 2.20 è mssql-jdbc-13.4.0.jre11.jar.
 Per l'autenticazione integrata su Windows x64, verificare la disponibilità di
@@ -55,7 +54,9 @@ Riavviare Hop dopo l'eventuale aggiunta. Non versionare la DLL.
 
 Aprire [carica_ordini.hwf](../hop/carica_ordini.hwf), premere il triangolo di avvio e
 inserire il numero del replay nella colonna **Valore** di `RUN_ID`. Il caricamento
-richiede il fattore 60 e chiusure storiche a secondi interi.
+richiede il fattore 60 e chiusure storiche a secondi interi. Il parametro è obbligatorio.
+L’azione **Procedura SQL** crea o aggiorna `batch.CalcolaConsuntivo`, usata anche
+dal comando autonomo. L’account deve poter definire la procedura nello schema `batch`.
 
 ## Verifica e ripresa
 
@@ -70,6 +71,8 @@ JOIN batch.esecuzioni_consuntivo b ON b.id_consuntivo=v.id_consuntivo
 WHERE v.run_id=@run ORDER BY v.chiusura_ns;
 ```
 
+Per la demo è disponibile anche il [controllo di regressione](../tests/verifica_demo.sql).
+Impostare lo stesso identificativo nel file prima di eseguirlo in SSMS.
 Ripetere il workflow con lo stesso ID. Devono restare invariati gli stati e gli
 identificativi dei consuntivi. Per misurare un primo caricamento scegliere una prova
 completata e ancora priva di righe nella fact.
@@ -91,11 +94,11 @@ Per un confronto storico selezionare l’ID associato alla finestra.
 ## Recupero operativo
 
 In SSMS usare una sessione senza transazioni aperte o implicite.
-[verifica_ops.sql](../sql/verifica_ops.sql) richiama le procedure operative e annulla
+[verifica_ops.sql](../sql/verifiche/verifica_ops.sql) richiama le procedure operative e annulla
 le scritture di prova. Eseguirlo a replay fermo.
 
-Per collaudare `recupera_ops.sql` esegui lo script intero lasciando `@run_id = NULL`. Lo script copia tre eventi della demo in una prova temporanea, ricostruisce due episodi, ripete il recupero e verifica che non ci siano duplicati. Il rollback finale elimina le righe della prova. I contatori IDENTITY possono avanzare.
+Per collaudare [recupera_ops.sql](../sql/ops/recupera_ops.sql) lasciare `@run_id = NULL`. Lo script copia tre eventi della demo in una prova temporanea, ricostruisce due episodi, ripete il recupero e verifica che non ci siano duplicati. Il rollback finale elimina le righe della prova. I contatori IDENTITY possono avanzare.
 
-Se la prova termina in stato `errore` o `interrotta`, apri [recupera_ops.sql](../sql/recupera_ops.sql) in SSMS, sostituisci `NULL` con il numero dell'esecuzione e premi **F5**. Le due procedure aggiornano gli episodi usando solo gli eventi RAW già confermati. Se una fallisce, entrambe le modifiche vengono annullate.
+Se la prova termina in stato `errore` o `interrotta`, inserire il numero dell’esecuzione al posto di `NULL` in questo script e avviarlo da SSMS. Le due procedure aggiornano gli episodi usando solo gli eventi RAW già confermati. Se una fallisce, entrambe le modifiche vengono annullate.
 
 Il recupero lascia invariati stato della prova, registro, lotti e misure. Per ottenere un esperimento completo avvia un nuovo replay.

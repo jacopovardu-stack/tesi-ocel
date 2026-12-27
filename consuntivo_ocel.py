@@ -24,8 +24,9 @@ def esegui_consuntivo(*, fino_a=None):
     taglio = taglio_utc(fino_a)
     with closing(pyodbc.connect(LOGISTICS_DWH, timeout=8, autocommit=False)) as db:
         with db:
-            esegui_script(db, "crea_consuntivo.sql")
-            (id_consuntivo, ordini), = esegui_script(db, "consuntivo_ordini.sql", taglio, colonne=2)
+            esegui_script(db, "batch/crea_consuntivo.sql")
+            esegui_script(db, "batch/calcola_consuntivo.sql")
+            (id_consuntivo, ordini), = esegui_script(db, "batch/consuntivo_ordini.sql", taglio, colonne=2)
             if taglio is None and ordini != 2000:
                 raise ValueError(f"Attesi 2000 ordini sul dataset v3 completo, trovati {ordini}.")
     return id_consuntivo, ordini

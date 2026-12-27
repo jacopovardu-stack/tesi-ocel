@@ -10,7 +10,7 @@ from . import LOGISTICS_DWH, SQL
 from .motore import utc
 
 
-SCHEMA = SQL / "crea_raw.sql"
+SCHEMA = SQL / "replay/crea_raw.sql"
 
 EVENTI = """
 INSERT INTO raw.eventi (run_id, event_id, event_type, event_time, emission_time, broker_position)

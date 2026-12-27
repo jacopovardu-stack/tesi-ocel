@@ -5,11 +5,15 @@ import sqlite3
 import unittest
 from contextlib import closing
 
-from collaudo_dwh import script
 from importa_ocel import controlla_sorgente
-from ocel import DATASET
+from ocel import DATASET, SQL
 from ocel.broker import Broker, MICRO_BATCH
 from ocel.motore import leggi_eventi, Motore, normalizza_stati
+
+
+# Usa la stessa CTE eseguita da Hop, inclusi i filtri sul taglio e sul run.
+caricamento = (SQL / "dwh/carica_ordini.sql").read_text(encoding="utf-8")
+STATO = caricamento.split("-- BEGIN stato_finestra")[1].split("-- END stato_finestra")[0]
 
 
 class LetturaSQLite:
@@ -24,13 +28,33 @@ class LetturaSQLite:
         return self.src.execute(query.replace("dbo.", ""))
 
 
+def riferimento_batch(fine):
+    """Esegue sul file v3 le CTE del consuntivo, senza le scritture T-SQL."""
+    sql = (SQL / "batch/calcola_consuntivo.sql").read_text(encoding="utf-8")
+    query = sql[sql.index("WITH ordini AS"):sql.index("INSERT INTO batch.consuntivo_ordini")]
+    query = query.replace("OCEL_SOURCE.dbo.", "") + """
+        SELECT o.ordine, o.inserimento_utc, a.previsti, a.consegnati,
+               COALESCE(c.colli,0), a.prima_consegna, a.consegna_completa,
+               COALESCE(c.tentativi_falliti,0), COALESCE(c.eccezioni_aperte,0)
+        FROM ordini o LEFT JOIN consegne_ordini a ON a.ordine=o.ordine
+        LEFT JOIN esiti_colli c ON c.ordine=o.ordine
+    """
+    with closing(sqlite3.connect(DATASET.as_uri() + "?mode=ro", uri=True)) as src:
+        return list(src.execute(query, {"fino_a_utc": fine}))
+
+
 class TestFact(unittest.TestCase):
+    def test_consuntivo_completo(self):
+        righe = riferimento_batch(None)
+        self.assertEqual(len(righe), 2000)
+        self.assertEqual(len({r[0] for r in righe}), 2000)
+
     def test_demo(self):
         with closing(sqlite3.connect(DATASET.as_uri() + "?mode=ro", uri=True)) as src:
             controlla_sorgente(src)
             eventi = leggi_eventi(LetturaSQLite(src))
         with closing(sqlite3.connect(":memory:")) as db, Broker() as broker:
-            db.executescript(script("sqlite/verifica_replay.sql"))
+            db.executescript((SQL / "verifiche/verifica_replay.sqlite.sql").read_text(encoding="utf-8"))
             db.executescript("""
                 ATTACH ':memory:' AS raw;
                 ATTACH ':memory:' AS replay;
@@ -79,12 +103,16 @@ class TestFact(unittest.TestCase):
                 db.execute("UPDATE taglio SET posizione=?", (i,))
                 db.execute("UPDATE [#taglio] SET chiusura_ns=?,fine_log_utc=?", (ora-15,fine))
                 db.execute("DELETE FROM [#attesi]")
-                db.execute(script("stato_fact.sql"), (1,))
+                db.execute(STATO, {"run": 1})
                 self.assertEqual(normalizza_stati(db.execute("SELECT * FROM stati_attesi")),
                                  normalizza_stati(db.execute("""SELECT ordine,previsti,consegnati,
                                      colli,prima,completa,tentativi,eccezioni FROM [#attesi]""")))
                 snapshot[ora] = set(db.execute("SELECT * FROM [#attesi]"))
-                print(ora, "UTC", len(motore.ordini))
+                if ora > 15:
+                    righe = set(db.execute("""SELECT ordine,inserimento,previsti,consegnati,
+                        colli,prima,completa,tentativi,eccezioni FROM [#attesi]"""))
+                    self.assertEqual(len(righe), 1807)
+                    self.assertCountEqual(righe, riferimento_batch(fine))
             self.assertEqual(conteggi, [18789,13,7])
             db.execute("UPDATE taglio SET posizione=?", (i,))
             attesi = normalizza_stati(db.execute("SELECT * FROM stati_attesi"))
@@ -94,17 +122,17 @@ class TestFact(unittest.TestCase):
             self.assertEqual(fact, attesi)
             self.assertEqual(db.execute("""SELECT count(*) FROM [#attesi] WHERE cliente IS NULL
                 OR inserimento>=taglio OR conferma>=taglio OR pagamento>=taglio""").fetchone()[0], 0)
-            print("Ordini, completi, aperti, parziali:", db.execute("""SELECT count(*),
+            self.assertEqual((1807, 1730, 39, 38), db.execute("""SELECT count(*),
                 sum(previsti=consegnati),sum(consegnati=0),sum(consegnati BETWEEN 1 AND previsti-1)
                 FROM [#attesi]""").fetchone())
             db.execute("DELETE FROM [#attesi]")
             # Ricostruzione delle 16 dopo avere acquisito anche la seconda finestra.
             db.execute("UPDATE [#taglio] SET chiusura_ns=1,fine_log_utc='2024-02-20T16:00:00+00:00'")
-            db.execute(script("stato_fact.sql"), (1,))
+            db.execute(STATO, {"run": 1})
             self.assertEqual(set(db.execute("SELECT * FROM [#attesi]")), snapshot[16])
             db.execute("DELETE FROM [#attesi]")
             db.execute("UPDATE replay.esecuzioni_distribuite SET stato='in_corso'")
-            db.execute(script("stato_fact.sql"), (1,))
+            db.execute(STATO, {"run": 1})
             self.assertEqual(db.execute("SELECT COUNT(*) FROM [#attesi]").fetchone()[0], 0)
 
 

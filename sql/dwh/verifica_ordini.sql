@@ -12,12 +12,11 @@ IF EXISTS (
     EXCEPT SELECT chiusura_ns FROM dwh.verifiche_ordini WHERE run_id=@run
 ) THROW 51109, 'Una finestra risulta senza consuntivo.', 1;
 
--- Test di regressione sul replay 23 del 20 febbraio 2024, fino alle 17 UTC.
--- Le tre quantità provengono dal collaudo originario. Altri intervalli possono
--- avere distribuzioni diverse e restano soggetti ai controlli per finestra.
-IF @run=23 AND (
-    (SELECT COUNT(*) FROM dwh.FactOrdini WHERE run_id=23)<>1807 OR
-    (SELECT COUNT(*) FROM dwh.FactOrdini WHERE run_id=23 AND stato='COMPLETO')<>1730 OR
-    (SELECT COUNT(*) FROM dwh.FactOrdini WHERE run_id=23 AND stato='PARZIALE')<>38 OR
-    (SELECT COUNT(*) FROM dwh.FactOrdini WHERE run_id=23 AND stato='APERTO')<>39
-) THROW 51110, 'Risultati diversi dal collaudo del replay 23.', 1;
+-- Confronto finale valido per ogni periodo, anche quando il numero di ordini cambia.
+IF NOT EXISTS (
+    SELECT 1 FROM dwh.verifiche_ordini v
+    JOIN replay.esecuzioni_distribuite r ON r.run_id=v.run_id
+    JOIN batch.esecuzioni_consuntivo b ON b.id_consuntivo=v.id_consuntivo
+    WHERE v.run_id=@run AND b.fino_a_utc=r.fine_log_utc
+      AND b.ordini=(SELECT COUNT(*) FROM dwh.FactOrdini WHERE run_id=@run)
+) THROW 51110, 'Ordini diversi dal consuntivo finale o taglio finale assente.', 1;

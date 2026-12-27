@@ -1,5 +1,6 @@
 """Copia il dataset Order Management v3 in OCEL_SOURCE e verifica ogni riga."""
 
+import argparse
 import json
 import re
 import sqlite3
@@ -129,12 +130,16 @@ def importa(db, cursore, tabelle, *, solo_verifica=False):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--solo-verifica", action="store_true",
+                        help="Confronta la copia esistente senza inizializzare il database.")
+    args = parser.parse_args()
     with closing(sqlite3.connect(DATASET.as_uri() + "?mode=ro", uri=True)) as db:
         db.execute("BEGIN")
         tabelle = controlla_sorgente(db)
-        with closing(pyodbc.connect(OCEL_SOURCE, timeout=8, autocommit=False)) as sql:
+        with closing(pyodbc.connect(OCEL_SOURCE, timeout=8, autocommit=False, readonly=args.solo_verifica)) as sql:
             with sql:
-                totale = importa(db, sql.cursor(), tabelle)
+                totale = importa(db, sql.cursor(), tabelle, solo_verifica=args.solo_verifica)
     print(f"OCEL_SOURCE verificato: {len(tabelle)} tabelle, {totale} righe, 21008 eventi, 2000 ordini.")
 
 

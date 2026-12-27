@@ -20,7 +20,7 @@ def prepara(db):
     """).fetchone()
     if all(presenti):
         return
-    script = (SQL / "crea_ops.sql").read_text(encoding="utf-8")
+    script = (SQL / "ops/crea_ops.sql").read_text(encoding="utf-8")
     for batch in re.split(r"(?im)^GO[ \t]*$", script):
         if batch.strip():
             db.execute(batch)

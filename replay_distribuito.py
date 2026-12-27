@@ -31,7 +31,7 @@ FATTORE_REPLAY = 60
 FINE_DEMO = INIZIO_DEMO + timedelta(hours=2)
 ORDINE_DEMO = "o-991728"
 CONSEGNA_DEMO = "deliver_p-660995"
-SQLITE = SQL / "sqlite"
+CONTROLLO_SQLITE = SQL / "verifiche" / "verifica_replay.sqlite.sql"
 SERVIZIO_BASE_MS = (0, 0)
 SERVIZIO_CODA_MS = (350, 850)
 EVENTI_RAFFICA = 10
@@ -349,7 +349,7 @@ def verifica(archivio, run_id, piano, aggiornamenti=0, *, con_ops=False):
         raise ValueError("Il registro periodico o le posizioni dei consumer divergono dalla sorgente.")
 
     with closing(sqlite3.connect(":memory:")) as sql:
-        sql.executescript((SQLITE / "verifica_replay.sql").read_text(encoding="utf-8"))
+        sql.executescript(CONTROLLO_SQLITE.read_text(encoding="utf-8"))
         sql.executemany("INSERT INTO archivio VALUES (?, ?, ?, ?, ?, ?)", (
             (i, e.id, e.tipo, e.storico.isoformat(), e.oggetto, json.dumps(e.articoli))
             for i, (_, e) in enumerate(piano, 1)
@@ -542,7 +542,7 @@ def versione_codice():
     except (OSError, subprocess.CalledProcessError):
         commit = None
     h = hashlib.sha256()
-    for pattern in ("*.py", "ocel/*.py", "sql/**/*.sql", "requirements.txt"):
+    for pattern in ("*.py", "ocel/*.py", "sql/**/*.sql", "hop/*.hwf", "hop/metadata/rdbms/*.json", "requirements.txt"):
         for file in sorted(RADICE.glob(pattern)):
             h.update(file.relative_to(RADICE).as_posix().encode() + b"\0")
             h.update(hashlib.sha256(file.read_bytes()).digest())
@@ -668,7 +668,7 @@ def avvia(args):
             raise ValueError("Il tratto OCEL deve contenere il tentativo fallito seguito dalla consegna del collo dimostrativo.")
     with closing(apri_archivio()) as db:
         with db:
-            db.execute((SQL / "crea_replay.sql").read_text(encoding="utf-8"))
+            db.execute((SQL / "replay/crea_replay.sql").read_text(encoding="utf-8"))
             if args.raw:
                 db.execute(raw.SCHEMA.read_text(encoding="utf-8"))
                 ops.prepara(db)

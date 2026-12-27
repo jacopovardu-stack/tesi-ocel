@@ -1,7 +1,7 @@
 # Quanto anticipo offre un avviso operativo?
 
 Il confronto abbina lo stesso evento nei due percorsi. Ogni evento conta una sola volta,
-anche quando riguarda più ordini. La [query di confronto](../sql/confronta_latenze.sql)
+anche quando riguarda più ordini. La [query di confronto](../sql/verifiche/confronta_latenze.sql)
 considera le pubblicazioni comuni alle due prove. Sostituire gli ID di esempio con quelli
 delle esecuzioni scelte e controllare a parte gli eventi privi di pubblicazione.
 

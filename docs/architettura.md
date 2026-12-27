@@ -86,7 +86,7 @@ flowchart TD
 
 Le frecce indicano il percorso dei dati. Il produttore invia i messaggi al broker. I consumer richiedono al broker i messaggi disponibili, ciascuno dalla propria posizione. Il consumer event-driven avvia la gestione operativa appena può elaborare il messaggio in sequenza. Non deve aspettare un'esecuzione programmata.
 
-**Un solo processo alimenta il RAW.** Il secondo consumer serve al confronto sperimentale e riceve gli stessi messaggi direttamente dal broker. Può chiudere una finestra indipendentemente dal tempo impiegato dalle procedure OPS. Il consuntivo si avvia separatamente, anche a replay fermo.
+**Un solo processo alimenta il RAW.** Il secondo consumer serve al confronto sperimentale e riceve gli stessi messaggi direttamente dal broker. Può chiudere una finestra indipendentemente dal tempo impiegato dalle procedure OPS. Hop richiede il consuntivo quando manca il riferimento per una finestra. Si può calcolarlo anche a replay fermo.
 
 Produttore, broker e consumer sono processi distinti sullo stesso PC. Questo consente di introdurre ritardi controllati e osservare le code. Il banco di prova non misura la latenza fra macchine diverse né la disponibilità di un cluster.
 

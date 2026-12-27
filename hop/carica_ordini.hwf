@@ -6,13 +6,8 @@
   <parameters>
     <parameter>
       <name>RUN_ID</name>
-      <default_value>23</default_value>
+      <default_value />
       <description>Identificativo numerico del replay completato</description>
-    </parameter>
-    <parameter>
-      <name>SPN_HOST</name>
-      <default_value>JACOPO</default_value>
-      <description>Nome Windows del computer SQL Server</description>
     </parameter>
   </parameters>
   <actions>
@@ -22,7 +17,7 @@
       <repeat>N</repeat>
       <schedulerType>0</schedulerType>
       <parallel>N</parallel>
-      <xloc>46</xloc>
+      <xloc>42</xloc>
       <yloc>224</yloc>
       <description>Usa un replay già concluso. Il workflow non avvia il produttore.</description>
     </action>
@@ -36,7 +31,7 @@
       <successcondition>regexp</successcondition>
       <successwhenvarset>N</successwhenvarset>
       <parallel>N</parallel>
-      <xloc>165</xloc>
+      <xloc>148</xloc>
       <yloc>224</yloc>
       <description>Accetta un RUN_ID positivo di massimo 18 cifre prima di sostituirlo negli script SQL.</description>
     </action>
@@ -45,12 +40,12 @@
       <type>SQL</type>
       <connection>Logistica</connection>
       <sqlfromfile>Y</sqlfromfile>
-      <sqlfilename>${PROJECT_HOME}/sql/controlla_replay.sql</sqlfilename>
+      <sqlfilename>${PROJECT_HOME}/../sql/dwh/controlla_replay.sql</sqlfilename>
       <sqlfilename_encoding>UTF-8</sqlfilename_encoding>
       <useVariableSubstitution>Y</useVariableSubstitution>
       <sendOneStatement>Y</sendOneStatement>
       <parallel>N</parallel>
-      <xloc>310</xloc>
+      <xloc>267</xloc>
       <yloc>224</yloc>
       <description>Verifica la connessione TCP, lo stato della prova e la presenza nel RAW degli eventi dei lotti.</description>
     </action>
@@ -59,26 +54,40 @@
       <type>SQL</type>
       <connection>Logistica</connection>
       <sqlfromfile>Y</sqlfromfile>
-      <sqlfilename>${PROJECT_HOME}/../sql/crea_consuntivo.sql</sqlfilename>
+      <sqlfilename>${PROJECT_HOME}/../sql/batch/crea_consuntivo.sql</sqlfilename>
       <sqlfilename_encoding>UTF-8</sqlfilename_encoding>
       <useVariableSubstitution>Y</useVariableSubstitution>
       <sendOneStatement>Y</sendOneStatement>
       <parallel>N</parallel>
-      <xloc>465</xloc>
+      <xloc>402</xloc>
       <yloc>224</yloc>
       <description>Predispone le tabelle dei consuntivi e la vista dell’ultima esecuzione. Il calcolo avviene durante la riconciliazione.</description>
+    </action>
+    <action>
+      <name>Procedura SQL</name>
+      <type>SQL</type>
+      <connection>Logistica</connection>
+      <sqlfromfile>Y</sqlfromfile>
+      <sqlfilename>${PROJECT_HOME}/../sql/batch/calcola_consuntivo.sql</sqlfilename>
+      <sqlfilename_encoding>UTF-8</sqlfilename_encoding>
+      <useVariableSubstitution>Y</useVariableSubstitution>
+      <sendOneStatement>Y</sendOneStatement>
+      <parallel>N</parallel>
+      <xloc>541</xloc>
+      <yloc>224</yloc>
+      <description>Definisce batch.CalcolaConsuntivo per i tagli privi di un consuntivo associato.</description>
     </action>
     <action>
       <name>Prepara DWH</name>
       <type>SQL</type>
       <connection>Logistica</connection>
       <sqlfromfile>Y</sqlfromfile>
-      <sqlfilename>${PROJECT_HOME}/sql/prepara_dwh.sql</sqlfilename>
+      <sqlfilename>${PROJECT_HOME}/../sql/dwh/prepara_dwh.sql</sqlfilename>
       <sqlfilename_encoding>UTF-8</sqlfilename_encoding>
       <useVariableSubstitution>Y</useVariableSubstitution>
       <sendOneStatement>Y</sendOneStatement>
       <parallel>N</parallel>
-      <xloc>625</xloc>
+      <xloc>678</xloc>
       <yloc>224</yloc>
       <description>Prepara il calendario 2023–2024, FactOrdini e la mappa tra finestre e consuntivi.</description>
     </action>
@@ -87,12 +96,12 @@
       <type>SQL</type>
       <connection>Logistica</connection>
       <sqlfromfile>Y</sqlfromfile>
-      <sqlfilename>${PROJECT_HOME}/sql/carica_ordini.sql</sqlfilename>
+      <sqlfilename>${PROJECT_HOME}/../sql/dwh/carica_ordini.sql</sqlfilename>
       <sqlfilename_encoding>UTF-8</sqlfilename_encoding>
       <useVariableSubstitution>Y</useVariableSubstitution>
       <sendOneStatement>Y</sendOneStatement>
       <parallel>N</parallel>
-      <xloc>805</xloc>
+      <xloc>832</xloc>
       <yloc>224</yloc>
       <description>Per ogni finestra confronta lo stato incrementale con il batch. Pubblica solo lo stato finale o verifica le righe già presenti.</description>
     </action>
@@ -101,14 +110,14 @@
       <type>SQL</type>
       <connection>Logistica</connection>
       <sqlfromfile>Y</sqlfromfile>
-      <sqlfilename>${PROJECT_HOME}/sql/verifica_ordini.sql</sqlfilename>
+      <sqlfilename>${PROJECT_HOME}/../sql/dwh/verifica_ordini.sql</sqlfilename>
       <sqlfilename_encoding>UTF-8</sqlfilename_encoding>
       <useVariableSubstitution>Y</useVariableSubstitution>
       <sendOneStatement>Y</sendOneStatement>
       <parallel>N</parallel>
-      <xloc>975</xloc>
+      <xloc>989</xloc>
       <yloc>224</yloc>
-      <description>Controlla la copertura delle finestre dopo il commit. Per il replay 23 verifica anche la distribuzione degli stati.</description>
+      <description>Verifica la copertura di tutte le finestre e il numero di ordini al taglio finale.</description>
     </action>
     <action>
       <name>Esito positivo</name>
@@ -126,7 +135,7 @@
       <loglevel>Error</loglevel>
       <message>Workflow interrotto. Verificare il log della prima azione fallita.</message>
       <parallel>N</parallel>
-      <xloc>562</xloc>
+      <xloc>544</xloc>
       <yloc>440</yloc>
       <description>Consultare la prima azione fallita nel log. Se fallisce la verifica finale, la pubblicazione è già stata confermata.</description>
     </action>
@@ -169,6 +178,13 @@
     </hop>
     <hop>
       <from>Prepara batch</from>
+      <to>Procedura SQL</to>
+      <evaluation>Y</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Procedura SQL</from>
       <to>Prepara DWH</to>
       <evaluation>Y</evaluation>
       <unconditional>N</unconditional>
@@ -176,6 +192,13 @@
     </hop>
     <hop>
       <from>Prepara batch</from>
+      <to>Caricamento interrotto</to>
+      <evaluation>N</evaluation>
+      <unconditional>N</unconditional>
+      <enabled>Y</enabled>
+    </hop>
+    <hop>
+      <from>Procedura SQL</from>
       <to>Caricamento interrotto</to>
       <evaluation>N</evaluation>
       <unconditional>N</unconditional>

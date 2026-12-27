@@ -31,7 +31,7 @@ New-Item -ItemType Directory -Force data
 ```
 
 1. Scarica il dataset simulato [Order Management OCEL 2.0, versione v3](https://doi.org/10.5281/zenodo.18373906) di Benedikt Knopp e Wil M. P. van der Aalst. Salva il file SQLite in `data/order-management.sqlite`.
-2. In SSMS esegui [crea_database.sql](sql/crea_database.sql). Alla prima importazione lo schema `dbo` di `OCEL_SOURCE` deve essere vuoto.
+2. In SSMS esegui [crea_database.sql](sql/setup/crea_database.sql). Alla prima importazione lo schema `dbo` di `OCEL_SOURCE` deve essere vuoto.
 3. In PowerShell avvia l'importazione.
 
 ```powershell
