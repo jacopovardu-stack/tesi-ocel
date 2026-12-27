@@ -78,6 +78,10 @@ flowchart TD
     M --> F["Lotti e stati degli ordini"]
     S --> Q["Consuntivo SQL su richiesta"]
     Q --> A["batch.consuntivo_ordini"]
+    A --> H["Hop e SQL a replay concluso"]
+    R --> H
+    F --> H
+    H --> D["dwh.FactOrdini"]
 ```
 
 Le frecce indicano il percorso dei dati. Il produttore invia i messaggi al broker. I consumer richiedono al broker i messaggi disponibili, ciascuno dalla propria posizione. Il consumer event-driven avvia la gestione operativa appena può elaborare il messaggio in sequenza. Non deve aspettare un'esecuzione programmata.
@@ -137,39 +141,39 @@ stateDiagram-v2
 
 Il riordino documenta una risposta al problema. L'articolo può essere ancora indisponibile. Il prelievo dimostra che è stato possibile utilizzarlo e chiude l'episodio. Dal solo prelievo non si ricava l'ora esatta del rientro a magazzino. La vista `ops.vw_IndisponibilitaArticoliAperte` permette di seguire i casi ancora in attesa.
 
-Questo spiega perché nel terminale due prelievi possono avere esiti diversi. Nel run 15 il prelievo di `i-886717` aggiorna OPS, quello di `i-886955` viene registrato soltanto nel RAW. Entrambi entrano nel lotto.
+## 6. Quali informazioni sono disponibili al taglio
 
-## 6. Come leggere i risultati del run 15
+Il RAW conserva eventi e oggetti, il ruolo di ciascun oggetto nell’evento, le variazioni degli attributi e le relazioni tra oggetti.
+Il produttore trasmette una variazione quando sono osservabili sia l’oggetto sia il nuovo valore.
+Una variazione autonoma non aumenta il conteggio degli eventi logistici.
 
-La dimostrazione parte alle 15 UTC del 20 febbraio 2024. Per conoscere gli ordini già in corso, il consumer carica gli eventi precedenti in blocchi da 500 e ricostruisce gli episodi. Solo a quel punto inizia la riproduzione temporizzata.
+**Relazioni.** I 28.391 legami di `object_object` non hanno una data. Il prototipo usa il legame esplicito OCEL e lo rende visibile al primo evento che documenta i due oggetti nei ruoli attesi. Questa regola sperimentale stabilisce quando il sistema può osservare il legame. La data effettiva di creazione resta sconosciuta.
 
-| Periodo del log | Eventi aggiunti | Eventi cumulati nel RAW | Ordini aggiornati nel lotto |
-| --- | ---: | ---: | ---: |
-| Prima delle 15 | 18.789 | 18.789 | Stato iniziale |
-| Dalle 15 alle 16 | 13 | 18.802 | 7 |
-| Dalle 16 alle 17 | 7 | 18.809 | 2 |
+| Evento usato come evidenza | Legami verificati nel log completo | Coppie |
+|---|---|---:|
+| Inserimento ordine | places, comprises | 9.659 |
+| Prelievo articolo | is a | 7.659 |
+| Preparazione collo | contains, packed by | 8.787 |
+| Spedizione collo | shipped by, forwarded by con ruolo esplicito | 2.256 |
 
-Il log completo contiene 21.008 eventi e 2.000 ordini. La prova si ferma alle 17 e verifica 1.807 stati finali. Per confrontare il consuntivo con il replay occorre imporre la stessa data limite. Altrimenti il consuntivo può usare informazioni future.
+Nel log completo 28.361 legami hanno un evento di riferimento. In 78 spedizioni lo stesso dipendente è sia `forwarder` sia `shipper`. Il ruolo nella chiave permette di distinguere i due legami. Le 30 assegnazioni commerciali per cui gli eventi non distinguono il referente primario dal secondario restano in `OCEL_SOURCE` e sono escluse dal replay.
 
-**Due risultati valgono entrambi otto per coincidenza.** Nei 20 eventi riprodotti, otto modificano OPS. Sono tre esaurimenti, due prelievi, un riordino, un fallimento e una consegna. Gli otto movimenti del registro riguardano invece solo il collo condiviso fra quattro ordini.
+## 7. Dal replay al modello dimensionale
 
-Includendo lo storico, il controllo finale del run 15 ha verificato **191 episodi di consegna e 1.433 indisponibilità**. Non sono nuovi avvisi delle due ore. Il replay confronta gli identificativi degli eventi che hanno modificato gli episodi con una ricostruzione dal log sorgente. Un ricalcolo SQL separato in memoria controlla gli stati degli ordini e i movimenti.
+Dopo la chiusura del replay, Hop coordina il lavoro di SQL Server. Per ogni finestra
+il sistema recupera l’ultimo stato disponibile di ciascun ordine, incluso lo stato iniziale
+per gli ordini rimasti invariati. Dal RAW ricava cliente, inserimento, conferma e pagamento
+considerando solo gli eventi precedenti al taglio UTC.
 
-## 7. Come valutare la scelta
+Il batch rilegge direttamente `OCEL_SOURCE`. Ricostruisce le associazioni tra ordini,
+articoli e colli, poi calcola le consegne per articolo e i tentativi per collo.
+Un ordine è completo quando tutti gli articoli risultano consegnati. La data di completamento
+è la più tarda fra le prime consegne dei singoli articoli.
 
-Un'ora storica equivale a 60 secondi del replay a 60×. La velocità di visualizzazione predefinita dimezza ulteriormente l'attesa a 30 secondi sul PC. Il tempo impiegato dal database si misura sul clock reale. Convertirlo con lo stesso fattore altererebbe la misura delle prestazioni.
+La riconciliazione confronta gli identificativi e i campi condivisi con il batch.
+Cliente, conferma e pagamento provengono dal RAW e restano fuori da questo confronto.
+`dwh.verifiche_ordini` associa ogni finestra al suo consuntivo.
+Solo l’ultimo taglio alimenta `dwh.FactOrdini`, con chiave `(run_id, ordine)`.
+Le cinque date del ciclo dell’ordine fanno riferimento allo stesso calendario `dwh.DimData`.
 
-| Domanda sperimentale | Misura da raccogliere |
-| --- | --- |
-| Quanto prima arriva l'avviso? | Istante del commit del lotto meno istante del commit operativo per lo stesso evento. Un valore negativo indica che il lotto è arrivato prima. |
-| Dove si accumula il ritardo? | Tempo di invio, coda e servizio nel broker, attesa per riordino, elaborazione e commit. |
-| Gli stati sono corretti? | Differenze rispetto al ricalcolo allo stesso confine temporale e verifica degli episodi per oggetto. |
-| Quanto costa aggiornare subito? | A parità di carico, confrontare scritture, tempo CPU e durata con e senza RAW e OPS. La differenza comprende entrambe le componenti. |
-
-Il run 15 conferma la correttezza sul tratto scelto. Per stimare il beneficio tipico servono più finestre e ripetizioni, riportando mediana e percentili delle latenze. Il caso è stato scelto proprio perché contiene un'eccezione breve. La sua frequenza nel log simulato non basta a stimare la frequenza in una rete distributiva reale.
-
-## 8. Il prossimo esperimento
-
-Il passo previsto per Apache Hop è leggere dal RAW già acquisito e trasformare i dati di una finestra chiusa. La prima verifica sarà ricostruire gli ordini allo stesso istante del micro-batch di riferimento, mantenendo separati i dati di ciascun run. Il percorso operativo continua a gestire subito gli eventi rilevanti. Prefect resta un candidato per orchestrare le elaborazioni quando saranno definite e verificabili singolarmente.
-
-Per ripetere la prova parti dal [README](../README.md). Le istruzioni specifiche sono raccolte in [replay e misure](replay-distribuito.md), [modello RAW](modello-raw.md) e [consuntivo ordini](consuntivo.md).
+Per le istruzioni di esecuzione e ripresa consultare la [guida operativa](guida-operativa.md).

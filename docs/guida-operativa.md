@@ -1,0 +1,101 @@
+# Eseguire e verificare un caricamento
+
+Per creare i database e importare il log seguire il [README](../README.md).
+Eseguire i comandi PowerShell dalla radice del repository.
+
+## Replay Python
+
+ODBC usa `127.0.0.1`, porta `OCEL_PORTA` (1433) e `OCEL_SPN`
+(predefinito `MSSQLSvc/<nome PC>:<porta>`). La fiducia nel certificato locale
+è una scelta limitata al banco di prova. Il comando di importazione su una copia
+già presente confronta le righe con SQLite senza ricaricarle.
+
+| Parametro | Significato | Predefinito |
+| --- | --- | --- |
+| `--inizio` | Primo istante incluso, preceduto dal precaricamento | 20 febbraio 2024, 15 UTC |
+| `--fine` | Primo istante escluso | 20 febbraio 2024, 17 UTC |
+| `--finestra-minuti` | Minuti storici per lotto, intero positivo | 60 |
+| `--velocita` | Accelerazione aggiuntiva rispetto a 60× | 2 |
+| `--servizio-ms MIN MAX` | Intervallo uniforme del servizio FIFO in millisecondi reali | 0–0 nella prova semplice, 350–850 nelle prove con coda |
+| `--seme` | Seme del generatore dei tempi | 42 |
+| `--replica` | Numero progressivo della ripetizione | 1 |
+
+```powershell
+$py = '.\.venv\Scripts\python.exe'
+& $py replay_distribuito.py --raw --finestra-minuti 30 --replica 1
+```
+
+Scegliere una sola delle seguenti opzioni per volta e annotare i run prodotti.
+
+| Opzione | Effetto |
+| --- | --- |
+| `--confronta-latenza` | Due prove, prima senza servizio simulato e poi con coda FIFO |
+| `--confronta-raffica` | Due prove a parità di servizio, con gli ultimi dieci invii della prima finestra prima distribuiti e poi raggruppati |
+| `--fuori-ordine` | Ritarda il fallimento della demo oltre la chiusura, richiede il tratto con fallimento e consegna nella prima finestra |
+
+La raffica richiede almeno dieci eventi nella prima finestra. Per il DWH usare `--raw`.
+Attendere la verifica di eventi, posizioni dei consumer, stati, movimenti, RAW e OPS.
+Il `run_id` identifica il replay, `--replica` serve per raggruppare le ripetizioni.
+
+## Apache Hop
+
+Registrare la cartella `hop` come progetto `tesi-ocel`. Selezionare l’ambiente `DEV`
+con le variabili indicate sotto e la configurazione di esecuzione `local`.
+La connessione Logistica usa `localhost`, `DB_PORT=1433` e `DB_NAME=LOGISTICS_DWH`.
+Il driver usa l’autenticazione integrata Windows. In questa configurazione
+`serverSpn` è impostato direttamente nelle opzioni JDBC. Il parametro
+`SPN_HOST` del workflow non modifica questo valore.
+La validazione del certificato è disattivata per lo sviluppo su loopback.
+Il driver Microsoft incluso in Hop 2.20 è mssql-jdbc-13.4.0.jre11.jar.
+Per l'autenticazione integrata su Windows x64, verificare la disponibilità di
+`mssql-jdbc_auth-13.4.0.x64.dll` nella directory `lib/core` di Hop, impostata
+come java.library.path dagli script di avvio. Usare il pacchetto ufficiale
+[Microsoft JDBC 13.4.0](https://learn.microsoft.com/en-us/sql/connect/jdbc/release-notes-for-the-jdbc-driver).
+Riavviare Hop dopo l'eventuale aggiunta. Non versionare la DLL.
+
+Aprire [carica_ordini.hwf](../hop/carica_ordini.hwf), premere il triangolo di avvio e
+inserire il numero del replay nella colonna **Valore** di `RUN_ID`. Il caricamento
+richiede il fattore 60 e chiusure storiche a secondi interi.
+
+## Verifica e ripresa
+
+```sql
+USE LOGISTICS_DWH;
+DECLARE @run bigint = 24; -- Impostare lo stesso RUN_ID scelto in Hop.
+SELECT stato, COUNT(*) AS ordini
+FROM dwh.FactOrdini WHERE run_id=@run GROUP BY stato;
+SELECT v.id_consuntivo, b.fino_a_utc, b.ordini
+FROM dwh.verifiche_ordini v
+JOIN batch.esecuzioni_consuntivo b ON b.id_consuntivo=v.id_consuntivo
+WHERE v.run_id=@run ORDER BY v.chiusura_ns;
+```
+
+Ripetere il workflow con lo stesso ID. Devono restare invariati gli stati e gli
+identificativi dei consuntivi. Per misurare un primo caricamento scegliere una prova
+completata e ancora priva di righe nella fact.
+
+Se fallisce la riconciliazione, SQL Server annulla le scritture dell’azione.
+Le verifiche successive al commit possono invece segnalare anomalie su dati già pubblicati.
+Consultare il log della prima azione fallita prima di riprovare con lo stesso ID.
+
+## Consuntivo indipendente
+
+```powershell
+.\.venv\Scripts\python.exe consuntivo_ocel.py --fino-a 2024-02-20T16:00:00Z
+```
+
+Omettere `--fino-a` per l’intero log. Il comando crea un nuovo consuntivo.
+La vista `batch.ultimo_consuntivo_ordini` segue l’ultimo ID generato.
+Per un confronto storico selezionare l’ID associato alla finestra.
+
+## Recupero operativo
+
+In SSMS usare una sessione senza transazioni aperte o implicite.
+[verifica_ops.sql](../sql/verifica_ops.sql) richiama le procedure operative e annulla
+le scritture di prova. Eseguirlo a replay fermo.
+
+Per collaudare `recupera_ops.sql` esegui lo script intero lasciando `@run_id = NULL`. Lo script copia tre eventi della demo in una prova temporanea, ricostruisce due episodi, ripete il recupero e verifica che non ci siano duplicati. Il rollback finale elimina le righe della prova. I contatori IDENTITY possono avanzare.
+
+Se la prova termina in stato `errore` o `interrotta`, apri [recupera_ops.sql](../sql/recupera_ops.sql) in SSMS, sostituisci `NULL` con il numero dell'esecuzione e premi **F5**. Le due procedure aggiornano gli episodi usando solo gli eventi RAW già confermati. Se una fallisce, entrambe le modifiche vengono annullate.
+
+Il recupero lascia invariati stato della prova, registro, lotti e misure. Per ottenere un esperimento completo avvia un nuovo replay.
