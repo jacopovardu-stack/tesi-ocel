@@ -106,6 +106,37 @@ hanno atteso memoria di esecuzione (`RESOURCE_SEMAPHORE`) per 5.395 ms su 5.694 
 e 13.065 ms su 13.327 ms senza registro. Le misure includono entrambi i picchi.
 La causa della contesa resta da determinare.
 
+## Campagna demo01
+
+Le 60 esecuzioni completate coprono sei scenari e due modalità, con cinque repliche
+per combinazione (semi 42–46). Lo [script di analisi](../tests/analisi_campagna.sql)
+confronta gli stati finali, riepiloga l’anticipo dell’apertura e calcola, per ciascun seme,
+le differenze E−D e F−D. Un valore negativo indica una riduzione dell’anticipo.
+I semi variano i ritardi simulati sullo stesso episodio logistico. In A i ritardi artificiali
+sono assenti e le repliche misurano la variabilità dell’ambiente.
+
+Le prove condividono una sola impronta del codice. Il confronto ha abbinato 1.200
+occorrenze di eventi tra i due percorsi e ha restituito gli stessi 1.807 stati finali
+in ogni prova. L’avviso di tentativo fallito ha preceduto il lotto in 46 prove su 60.
+In 11 di queste la consegna era già prevista entro l’istante di pubblicazione.
+
+| Scenario | Anticipo mediano proporzionale (ms) | Anticipo mediano stress (ms) | Avvisi prima della consegna pianificata (proporzionale / stress) |
+| --- | ---: | ---: | ---: |
+| A · Senza ritardi artificiali | 5.819,40 | 5.825,68 | 5/5 · 5/5 |
+| B · Trasporto degradato | 5.816,21 | 5.894,58 | 5/5 · 5/5 |
+| C · Trasporto critico | 5.796,20 | 3.623,62 | 5/5 · 0/5 |
+| D · Degradato e FIFO | 5.808,80 | 6.046,45 | 5/5 · 5/5 |
+| E · D con una raffica da 10 | −61,11 | −73,61 | 0/5 · 0/5 |
+| F · D con due raffiche da 5 | −2,62 | 1.292,41 | 0/5 · 0/5 |
+
+In tutti i 20 confronti appaiati con D, le raffiche hanno ridotto l’anticipo.
+La riduzione mediana è stata di 5.836 ms (E) e 5.818 ms (F) in modalità proporzionale,
+di 6.204 ms (E) e 4.806 ms (F) in stress. In entrambi gli scenari il produttore
+ha trattenuto il fallimento fino a dopo la consegna pianificata. Questa scelta
+azzera già alla fonte il tempo residuo e impedisce di isolare il costo della sola coda.
+Un residuo positivo indica tempo disponibile nella simulazione, senza garantire
+che sia sufficiente per un intervento reale.
+
 ## Limiti e prossime misure
 
 Il tratto è stato scelto per osservare un’eccezione breve. Otto eventi operativi
