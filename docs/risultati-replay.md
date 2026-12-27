@@ -86,3 +86,26 @@ Il test settimanale ha esteso il controllo a 413 eventi riprodotti in 168 finest
 I risultati derivano dai riepiloghi del terminale e dalla query SQL. Le prove sono singole e il campione di otto eventi rende il 95° percentile sensibile ai valori estremi. I tempi dipendono dall'accelerazione scelta, dal carico locale e dal profilo simulato. Non consentono di stimare un livello di servizio in produzione.
 
 Per ripetere gli scenari segui le [istruzioni del replay](replay-distribuito.md). Nella query sostituisci gli identificativi 15 e 16 con quelli delle tue esecuzioni.
+
+## Collaudo del DWH sul replay 23
+
+Il 27 dicembre 2026 il confronto tra SQLite e OCEL_SOURCE ha verificato 258.171 righe
+in 23 tabelle. Le connessioni di controllo a OCEL_SOURCE e LOGISTICS_DWH usavano TCP
+locale sulla porta 1433, cifratura attiva e autenticazione NTLM.
+
+Il replay del 20 febbraio 2024 dalle 15 alle 17 UTC ha precaricato 18.789 eventi
+e ne ha riprodotti 20, distribuiti in due lotti da 13 e 7. Dopo le verifiche di RAW,
+OPS e micro-batch, la prima pubblicazione si è interrotta durante la lettura dei
+risultati SQL. Dopo la correzione della gestione dei risultati ODBC, il comando
+`collaudo_dwh.py --riprendi 23` ha riutilizzato il replay completato.
+
+| Taglio esclusivo UTC | Consuntivo | Ordini confrontati | Differenze sui campi condivisi |
+|---|---:|---:|---:|
+| 16:00 | 3 | 1.807 | 0 |
+| 17:00 | 4 | 1.807 | 0 |
+
+Il primo taglio è stato verificato in una tabella temporanea. Al secondo taglio
+`dwh.FactOrdini` contiene 1.730 ordini completi, 38 parziali e 39 aperti per il
+run 23. Il calendario comprende 731 giorni. I conteggi derivano dall'output del
+collaudo. La prova verifica la correttezza degli stati e il recupero del caricamento.
+Per misurare l'anticipo degli avvisi servono le latenze delle singole pubblicazioni.

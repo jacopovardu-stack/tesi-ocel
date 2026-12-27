@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 
 import pyodbc
 
-from ocel import LOGISTICS_DWH, SQL
+from ocel import LOGISTICS_DWH
+from ocel.risultati import esegui_script
 
 
 def taglio_utc(valore):
@@ -21,12 +22,10 @@ def taglio_utc(valore):
 def esegui_consuntivo(*, fino_a=None):
     """Pubblica in una sola transazione il riepilogo e le righe per ordine."""
     taglio = taglio_utc(fino_a)
-    schema = (SQL / "crea_consuntivo.sql").read_text(encoding="utf-8")
-    query = (SQL / "consuntivo_ordini.sql").read_text(encoding="utf-8")
     with closing(pyodbc.connect(LOGISTICS_DWH, timeout=8, autocommit=False)) as db:
         with db:
-            db.execute(schema)
-            id_consuntivo, ordini = db.execute(query, taglio).fetchone()
+            esegui_script(db, "crea_consuntivo.sql")
+            (id_consuntivo, ordini), = esegui_script(db, "consuntivo_ordini.sql", taglio, colonne=2)
             if taglio is None and ordini != 2000:
                 raise ValueError(f"Attesi 2000 ordini sul dataset v3 completo, trovati {ordini}.")
     return id_consuntivo, ordini
@@ -38,7 +37,7 @@ def main():
     args = parser.parse_args()
     try:
         id_consuntivo, ordini = esegui_consuntivo(fino_a=args.fino_a)
-    except (OSError, pyodbc.Error, ValueError, OverflowError) as errore:
+    except (OSError, pyodbc.Error, RuntimeError, ValueError, OverflowError) as errore:
         parser.exit(1, f"Errore nel consuntivo: {errore}\n")
     print(f"Consuntivo {id_consuntivo} | {ordini} ordini pubblicati in LOGISTICS_DWH.batch.consuntivo_ordini")
 

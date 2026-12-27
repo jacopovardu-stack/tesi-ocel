@@ -25,7 +25,7 @@ Il [consuntivo batch](docs/consuntivo.md) si avvia separatamente. Legge lo stori
 
 ## Avvio rapido su Windows
 
-La configurazione provata usa Python 3.14, SQL Server 2025 Standard Developer su `localhost`, autenticazione Windows e Microsoft ODBC Driver 18 for SQL Server. Per le query usa SQL Server Management Studio (SSMS).
+La configurazione provata usa Python 3.14, SQL Server 2025 Standard Developer su `tcp:127.0.0.1,1433`, autenticazione Windows e Microsoft ODBC Driver 18 for SQL Server. Per le query usa SQL Server Management Studio (SSMS).
 
 ### Prima configurazione
 
@@ -67,12 +67,39 @@ Il risultato completo comprende 2.000 ordini nello schema `batch`. Per confronta
 
 ## Preparare il modello analitico
 
-Dopo il primo replay esegui [crea_dwh.sql](sql/crea_dwh.sql) in SSMS. Lo script crea il calendario 2023–2024 (731 giorni) e la tabella degli ordini. Al primo avvio la fact è vuota. Eseguire di nuovo lo script conserva le righe già presenti.
+Con la sorgente già importata, dalla radice del progetto esegui in PowerShell
 
-Il caricamento previsto in Hop aggiornerà una riga per coppia `run_id` e `ordine`. Il cliente viene dall'evento di inserimento. Le date delle fasi successive restano nulle fino all'evento corrispondente. SQL Server calcola stato, durate e giorni di calendario. Per analizzare un singolo replay filtra sempre il `run_id`.
+```powershell
+.\.venv\Scripts\python.exe -u collaudo_dwh.py
+```
 
-Il primo collaudo userà i tagli delle 16 e delle 17 UTC del 20 febbraio 2024. A ogni passaggio si considerano gli eventi RAW precedenti al taglio esclusivo. Per gli ordini interessati si ricalcola lo stato dall'intera storia disponibile fino a quel momento. Il campo `fino_a_utc` indica l'ultimo taglio elaborato per quella riga. Prima di procedere al taglio successivo si confrontano gli stati con il [consuntivo](docs/consuntivo.md) allo stesso istante. Sono attesi 1.807 ordini a ciascun taglio, senza duplicati o differenze sui campi condivisi.
+La connessione usa autenticazione Windows e TCP locale. La porta predefinita è 1433
+(`OCEL_PORTA`). Il valore predefinito di `OCEL_SPN` è `MSSQLSvc/<nome PC>:<porta>`.
+Il certificato è accettato senza validazione esclusivamente per lo sviluppo locale.
+
+1. Il comando confronta le 23 tabelle di OCEL_SOURCE con SQLite in sola lettura.
+2. Avvia un nuovo replay RAW di due ore storiche, con finestre da 60 minuti e velocità 2.
+   La tabella `replay.configurazioni` registra finestra, modalità RAW, replica, protocollo,
+   porta, autenticazione, cifratura, commit disponibile e impronta dei file Python e SQL
+   e delle dipendenze dichiarate. Per numerare le ripetizioni usa `--replica N`.
+3. Dopo la chiusura del replay ricostruisce gli ordini alle 16 e alle 17 UTC del 20 febbraio 2024.
+   Combina l'ultimo stato micro-batch per ordine con cliente, inserimento, conferma e pagamento
+   dal RAW. Il limite temporale è esclusivo. Confronta i campi condivisi con il consuntivo
+   indipendente calcolato allo stesso taglio. La vista `batch.ultimo_consuntivo_ordini`
+   segue il consuntivo più recente, quindi dopo questa prova mostra il taglio delle 17.
+4. Registra gli abbinamenti in `dwh.verifiche_ordini` e pubblica il solo stato finale
+   in `dwh.FactOrdini`, con chiave (run_id, ordine). Filtrare sempre per run_id.
+   Il calendario copre il 2023 e il 2024. Un errore di riconciliazione annulla la transazione
+   di caricamento e conserva il replay già completato.
+
+Per riprendere il caricamento aggiungi `--riprendi N` con il numero del replay RAW completato
+dotato dei nuovi metadati. I consuntivi già associati vengono riutilizzati e la fact esistente
+viene confrontata senza sovrascriverla. Senza questa opzione ogni avvio crea una nuova prova.
+
+Il comando `.\.venv\Scripts\python.exe test_dwh.py` verifica la logica in memoria
+sul dataset v3, senza collegarsi a SQL Server. Il caricamento diretto costituisce
+il riferimento per il successivo confronto con Hop.
 
 ## Struttura del progetto
 
-I tre comandi si trovano nella radice. La cartella [ocel](ocel/) contiene il broker, il motore degli ordini e la gestione del RAW. In [sql](sql/) si trovano gli script per SQL Server e la [verifica indipendente](sql/sqlite/verifica_replay.sql), che usa SQLite in memoria senza creare file.
+I comandi si trovano nella radice. La cartella [ocel](ocel/) contiene il broker, il motore degli ordini e la gestione del RAW. In [sql](sql/) si trovano gli script per SQL Server e la [verifica indipendente](sql/sqlite/verifica_replay.sql), che usa SQLite in memoria senza creare file.

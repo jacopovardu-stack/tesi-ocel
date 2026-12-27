@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 import sqlite3
+import hashlib
 import subprocess
 import sys
 import time
@@ -17,7 +18,7 @@ from tempfile import TemporaryDirectory
 
 import pyodbc
 
-from ocel import LOGISTICS_DWH, OCEL_SOURCE, SQL, ops, raw
+from ocel import LOGISTICS_DWH, OCEL_SOURCE, SERVER, RADICE, SQL, ops, raw
 from ocel.broker import NS, EVENT_DRIVEN, MICRO_BATCH, MS, RitardoTrasporto, richiesta
 from ocel.contesto import Contesto, carica_contesto
 from ocel.motore import (
@@ -47,6 +48,8 @@ def data_utc(testo):
 def configura(args):
     # Ogni processo esegue un solo piano temporale, condiviso tramite la CLI.
     global INIZIO, FINESTRA_NS, DURATA_NS
+    if args.replica < 1:
+        raise ValueError("Replica non valida.")
     if args.fine <= args.inizio or args.finestra_minuti <= 0:
         raise ValueError("La fine deve seguire l'inizio e la finestra deve essere positiva.")
     if args.servizio_ms is not None:
@@ -85,7 +88,7 @@ def apri_sorgente():
         with closing(pyodbc.connect(OCEL_SOURCE, readonly=True, timeout=8)) as db:
             yield db
     except pyodbc.Error as errore:
-        raise RuntimeError(f"Lettura di localhost/OCEL_SOURCE fallita: {errore}") from errore
+        raise RuntimeError(f"Lettura di {SERVER}/OCEL_SOURCE fallita: {errore}") from errore
 
 
 def prepara_replay(raw):
@@ -530,6 +533,22 @@ def verifica_raffica(db, run_id, riferimento_run_id):
     print(f"[Raffica] Verificati {EVENTI_RAFFICA} eventi con lo stesso istante di ingresso al broker.")
 
 
+def versione_codice():
+    # L'impronta distingue anche modifiche locali non ancora registrate in Git.
+    try:
+        commit = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=RADICE, stderr=subprocess.DEVNULL, text=True
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        commit = None
+    h = hashlib.sha256()
+    for pattern in ("*.py", "ocel/*.py", "sql/**/*.sql", "requirements.txt"):
+        for file in sorted(RADICE.glob(pattern)):
+            h.update(file.relative_to(RADICE).as_posix().encode() + b"\0")
+            h.update(hashlib.sha256(file.read_bytes()).digest())
+    return commit, h.hexdigest()
+
+
 def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=None, raffica=False):
     with db:
         run_id = prossimo_run(db)
@@ -539,6 +558,15 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
             ) VALUES (?, 'in_corso', ?, ?, ?, ?, ?)
         """, (run_id, ora_utc(), INIZIO.isoformat(), ora_log(DURATA_NS).isoformat(),
               FATTORE_REPLAY, args.velocita))
+        commit, impronta = versione_codice()
+        db.execute("""
+            INSERT INTO replay.configurazioni
+                (run_id, finestra_minuti, usa_raw, replica, commit_git, impronta_sha256,
+                 protocollo, porta, autenticazione, cifrata)
+            SELECT ?, ?, ?, ?, ?, ?, net_transport, local_tcp_port, auth_scheme,
+                   CASE WHEN encrypt_option='TRUE' THEN 1 ELSE 0 END
+            FROM sys.dm_exec_connections WHERE session_id=@@SPID
+        """, run_id, args.finestra_minuti, args.raw, args.replica, commit, impronta)
         db.cursor().executemany("INSERT INTO replay.avanzamento VALUES (?, ?, 0)",
                                 [(run_id, EVENT_DRIVEN), (run_id, MICRO_BATCH)])
         db.execute("INSERT INTO replay.profili_broker VALUES (?, ?, ?, ?, ?)",
@@ -619,7 +647,7 @@ def stampa_confronto(db, prove):
 
 
 def avvia(args):
-    print("Sorgente: SQL Server localhost/OCEL_SOURCE", flush=True)
+    print(f"Sorgente: SQL Server {SERVER}/OCEL_SOURCE", flush=True)
     piano, args.contesto = prepara_replay(args.raw)
     servizio = args.servizio_ms or SERVIZIO_CODA_MS
     if not any(t >= 0 for t, _ in piano):
@@ -653,7 +681,7 @@ def avvia(args):
             carico = esegui(db, args, piano, servizio, riferimento_run_id=base)
             stampa_confronto(db, ((base, "base"), (carico, "coda FIFO")))
         else:
-            esegui(db, args, piano, args.servizio_ms or SERVIZIO_BASE_MS, ritardo=ritardo)
+            return esegui(db, args, piano, args.servizio_ms or SERVIZIO_BASE_MS, ritardo=ritardo)
 
 
 def numero_positivo(valore):
@@ -663,7 +691,7 @@ def numero_positivo(valore):
     return numero
 
 
-def main():
+def parametri():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inizio", type=data_utc, default=INIZIO_DEMO, help="Inizio incluso, ISO 8601 con fuso.")
     parser.add_argument("--fine", type=data_utc, default=FINE_DEMO, help="Fine esclusa, ISO 8601 con fuso.")
@@ -679,6 +707,7 @@ def main():
                          help="Confronta l'invio distribuito con una raffica degli ultimi dieci eventi della prima finestra.")
     scenari.add_argument("--fuori-ordine", action="store_true",
                          help="Ritarda il tentativo di consegna fallito oltre la chiusura della sua finestra.")
+    parser.add_argument("--replica", type=int, default=1, help="Numero della replica sperimentale.")
     parser.add_argument("--seme", type=int, default=42, help="Seme dei tempi di servizio simulati (default 42).")
     parser.add_argument("--raw", action="store_true", help="Acquisizione RAW e aggiornamento OPS nello stesso consumer event-driven.")
     parser.add_argument("--ruolo", choices=("produttore", EVENT_DRIVEN, MICRO_BATCH), help=argparse.SUPPRESS)
@@ -686,6 +715,11 @@ def main():
     parser.add_argument("--run-id", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--file-misure", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--invia-raffica", action="store_true", help=argparse.SUPPRESS)
+    return parser
+
+
+def main():
+    parser = parametri()
     args = parser.parse_args()
     try:
         configura(args)

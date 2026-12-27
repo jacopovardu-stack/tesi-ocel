@@ -96,10 +96,10 @@ def normalizza(riga, tipi):
     return tuple(valori)
 
 
-def importa(db, cursore, tabelle):
+def importa(db, cursore, tabelle, *, solo_verifica=False):
     cursore.execute("SET XACT_ABORT ON; SET NOCOUNT ON;")
     presenti = {r[0] for r in cursore.execute("SELECT name FROM sys.tables WHERE schema_id=SCHEMA_ID('dbo')")}
-    if presenti and presenti != set(tabelle):
+    if (solo_verifica or presenti) and presenti != set(tabelle):
         raise ValueError("Schema dbo già occupato o incompleto. Controllare OCEL_SOURCE in SSMS.")
     verifica = bool(presenti)
     print("Verifica della copia esistente." if verifica else "Importazione in OCEL_SOURCE.")

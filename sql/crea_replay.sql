@@ -145,3 +145,18 @@ SELECT run_id, percorso, posizione, evento, chiusura_ns,
        ritardo_trasporto_ns / 1000000.0 AS ritardo_trasporto_ms,
        (inizio_elaborazione_ns - ricezione_ns) / 1000000.0 AS attesa_elaborazione_ms
 FROM replay.misure_latenza;');
+
+-- Una configurazione per ogni nuova esecuzione. Le prove precedenti restano invariate.
+IF OBJECT_ID(N'replay.configurazioni', N'U') IS NULL
+CREATE TABLE replay.configurazioni (
+    run_id bigint PRIMARY KEY REFERENCES replay.esecuzioni_distribuite(run_id),
+    finestra_minuti int NOT NULL CHECK (finestra_minuti > 0),
+    usa_raw bit NOT NULL,
+    replica int NOT NULL CHECK (replica > 0),
+    commit_git varchar(64) NULL,
+    impronta_sha256 char(64) NOT NULL,
+    protocollo nvarchar(40) NOT NULL,
+    porta int NULL,
+    autenticazione nvarchar(40) NOT NULL,
+    cifrata bit NOT NULL
+);
