@@ -10,6 +10,7 @@ END;
 
 SET XACT_ABORT ON;
 DECLARE @test bit = CASE WHEN @run_id IS NULL THEN 1 ELSE 0 END;
+-- Consegne e indisponibilità si recuperano insieme. Il recupero non completa gli eventuali lotti mancanti.
 BEGIN TRANSACTION;
 IF @test = 1
 BEGIN

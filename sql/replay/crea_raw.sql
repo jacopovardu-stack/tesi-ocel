@@ -3,6 +3,7 @@ USE [LOGISTICS_DWH];
 IF SCHEMA_ID(N'raw') IS NULL EXEC(N'CREATE SCHEMA raw');
 
 IF OBJECT_ID(N'raw.eventi', N'U') IS NULL
+-- La posizione identifica il punto del flusso. Il tempo storico determina invece il taglio del consuntivo.
 CREATE TABLE raw.eventi (
     run_id bigint NOT NULL,
     event_id nvarchar(128) COLLATE Latin1_General_100_BIN2 NOT NULL,
@@ -25,6 +26,7 @@ CREATE TABLE raw.oggetti (
 );
 
 IF OBJECT_ID(N'raw.eventi_oggetti', N'U') IS NULL
+-- Conservare il ruolo evita di confondere oggetti dello stesso tipo coinvolti nello stesso evento.
 CREATE TABLE raw.eventi_oggetti (
     run_id bigint NOT NULL,
     event_id nvarchar(128) COLLATE Latin1_General_100_BIN2 NOT NULL,
@@ -36,6 +38,7 @@ CREATE TABLE raw.eventi_oggetti (
 );
 
 IF OBJECT_ID(N'raw.attributi_oggetti', N'U') IS NULL
+-- Le variazioni sono storiche. Usare il valore finale anticiperebbe informazioni ai tagli precedenti.
 CREATE TABLE raw.attributi_oggetti (
     run_id bigint NOT NULL,
     object_id nvarchar(128) COLLATE Latin1_General_100_BIN2 NOT NULL,
@@ -51,6 +54,7 @@ CREATE TABLE raw.attributi_oggetti (
 );
 
 IF OBJECT_ID(N'raw.relazioni_oggetti', N'U') IS NULL
+-- La prima evidenza osservabile del legame può essere successiva alla sua creazione effettiva.
 CREATE TABLE raw.relazioni_oggetti (
     run_id bigint NOT NULL,
     source_id nvarchar(128) COLLATE Latin1_General_100_BIN2 NOT NULL,

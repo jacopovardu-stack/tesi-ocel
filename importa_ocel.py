@@ -97,6 +97,7 @@ def normalizza(riga, tipi):
     return tuple(valori)
 
 
+# La verifica deve conservare anche la molteplicità delle righe. Due copie con lo stesso totale possono differire.
 def importa(db, cursore, tabelle, *, solo_verifica=False):
     cursore.execute("SET XACT_ABORT ON; SET NOCOUNT ON;")
     presenti = {r[0] for r in cursore.execute("SELECT name FROM sys.tables WHERE schema_id=SCHEMA_ID('dbo')")}

@@ -6,6 +6,7 @@ BEGIN
 END;
 USE LOGISTICS_DWH;
 SET XACT_ABORT ON;
+-- Si cerca un replay completato con RAW. Il numero più alto in assoluto può appartenere a una prova interrotta.
 DECLARE @run_id bigint = (
     SELECT MAX(e.run_id) FROM replay.esecuzioni_distribuite e
     WHERE e.stato = 'completata'

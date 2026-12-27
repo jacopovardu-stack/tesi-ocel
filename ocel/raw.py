@@ -95,6 +95,7 @@ def aggiungi(archivio, nuovi, chiave, valore):
         raise ValueError(f"Contenuto RAW discordante per {chiave}")
 
 
+# Lo stesso oggetto può ricorrere in più eventi. Si conserva ogni associazione anche quando l’oggetto è già noto.
 def registra(db, run_id, messaggi, eventi, oggetti, attributi, coppie):
     nuovi_eventi = {}
     nuovi_oggetti = {}

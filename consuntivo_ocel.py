@@ -19,6 +19,7 @@ def taglio_utc(valore):
     return taglio.astimezone(timezone.utc).isoformat()
 
 
+# Il batch rilegge la sorgente al taglio richiesto e fornisce un controllo indipendente dal replay.
 def esegui_consuntivo(*, fino_a=None):
     """Pubblica in una sola transazione il riepilogo e le righe per ordine."""
     taglio = taglio_utc(fino_a)

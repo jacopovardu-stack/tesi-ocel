@@ -26,6 +26,7 @@ class Contesto:
     autonomi: list = field(default_factory=list)
 
 
+# Le relazioni OCEL prive di data richiedono un evento che documenti i ruoli dei due oggetti.
 def carica_contesto(db, piano, fine):
     contesto = Contesto()
     prima = {}

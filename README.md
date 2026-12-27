@@ -8,11 +8,7 @@ Il produttore Python riproduce gli eventi di un log OCEL. Due consumer aggiornan
 le eccezioni operative e gli stati periodici degli ordini. A replay concluso Apache Hop coordina
 il confronto con un consuntivo SQL indipendente e la pubblicazione nel Data Warehouse.
 
-| Per approfondire | Contenuto |
-| --- | --- |
-| [Architettura](docs/architettura.md) | Componenti, regole temporali e modello dati |
-| [Guida operativa](docs/guida-operativa.md) | Connessioni, scenari, caricamento e recupero |
-| [Esperimenti](docs/esperimenti.md) | Metodo, risultati preliminari e limiti |
+[Come funziona](docs/architettura.md) · [Risultati e limiti](docs/esperimenti.md)
 
 ## Avvio rapido su Windows
 
@@ -48,15 +44,54 @@ Lo script legge il file originale in sola lettura e confronta le 258.171 righe d
 
 Il replay riproduce due ore del 20 febbraio 2024, dalle 15:00 alle 17:00 UTC, in circa un minuto oltre al precaricamento e ai controlli. Senza `--raw` si esegue il confronto tra registro event-driven e micro-batch senza alimentare RAW e OPS.
 
-Attendere il completamento e annotare il `run_id`. Al primo utilizzo eseguire [inizializza_dwh.hwf](hop/inizializza_dwh.hwf) senza parametri. Poi aprire [carica_ordini.hwf](hop/carica_ordini.hwf)
-nel progetto Hop e impostare `RUN_ID` con quel numero. Per il primo avvio seguire la
-[configurazione di Hop](docs/guida-operativa.md#apache-hop).
+Annota il `run_id` al termine. Per ripetere la demo con Hop basta ripartire dal caricamento con lo stesso ID.
 
-## Verifica locale
+### Configurare Hop al primo utilizzo
 
-```powershell
-.\.venv\Scripts\python.exe -m unittest discover -v
-```
+1. Dopo il primo replay esegui [registro_etl.sql](sql/setup/registro_etl.sql) in SSMS.
+2. Registra la cartella `hop` come progetto `tesi-ocel`. In `DEV` imposta `DB_PORT=1433` e `DB_NAME=LOGISTICS_DWH`. Riapri il progetto, scegli `local` e prova la connessione `Logistica`.
+3. Esegui [inizializza_dwh.hwf](hop/inizializza_dwh.hwf) senza parametri. Ripeti dopo modifiche agli script di preparazione. Servono permessi per creare la procedura `batch.CalcolaConsuntivo`. Le tabelle esistenti non vengono migrate automaticamente.
 
-I test in memoria richiedono il file SQLite originale. Il collaudo JDBC su SQL Server
-si esegue separatamente seguendo la guida operativa.
+<details>
+<summary>Connessione Windows e problemi di autenticazione</summary>
+
+Python usa ODBC su `127.0.0.1` con `OCEL_PORTA` e `OCEL_SPN`. Hop usa JDBC su `localhost`. Su un altro PC adatta `serverSpn` nelle opzioni di Logistica (`MSSQLSvc/JACOPO:1433` sulla macchina di prova). La fiducia nel certificato è limitata allo sviluppo locale.
+
+Il driver Microsoft incluso in Hop 2.20 è mssql-jdbc-13.4.0.jre11.jar.
+Per l'autenticazione integrata su Windows x64, verificare la disponibilità di
+`mssql-jdbc_auth-13.4.0.x64.dll` nella directory `lib/core` di Hop, impostata
+come java.library.path dagli script di avvio. Usare il pacchetto ufficiale
+[Microsoft JDBC 13.4.0](https://learn.microsoft.com/en-us/sql/connect/jdbc/release-notes-for-the-jdbc-driver).
+Riavviare Hop dopo l'eventuale aggiunta. Non versionare la DLL.
+
+</details>
+
+### Caricare e verificare gli ordini
+
+Apri [carica_ordini.hwf](hop/carica_ordini.hwf), premi Avvio e inserisci il numero nella colonna **Valore** di `RUN_ID`. Il caricamento richiede fattore 60 e chiusure storiche a secondi interi.
+
+Per la demo imposta `@run` in [verifica_demo.sql](tests/verifica_demo.sql). Sono attesi 1.807 ordini, di cui 1.730 completi, 38 parziali e 39 aperti. Al riavvio Hop controlla le righe già pubblicate. La verifica finale avviene dopo il commit.
+
+[registro_etl.hpl](hop/registro_etl.hpl) registra automaticamente ogni tentativo in `etl.esecuzioni` e le azioni in `etl.dettaglio_esecuzioni`. Se SQL Server non risponde consulta il log locale di Hop.
+
+## Altre operazioni
+
+- Test locali con SQLite originale e senza Hop in PowerShell tramite `.\.venv\Scripts\python.exe -m unittest discover`.
+- Per le opzioni del replay usa `.\.venv\Scripts\python.exe replay_distribuito.py --help`. Per una nuova campagna esegui `.\.venv\Scripts\python.exe campagna.py --nome demo02`. Controlla spazio e tempi prima di aggiungere `--avvia`. Aggiungi `--repliche 1` per iniziare con 12 prove. Usa un processo alla volta. Ripeti lo stesso comando a codice invariato per completare le prove mancanti. Hop resta separato.
+
+<details>
+<summary>Verifica e recupero di OPS dopo un’interruzione</summary>
+
+
+
+In SSMS usare una sessione senza transazioni aperte o implicite.
+[verifica_ops.sql](sql/verifiche/verifica_ops.sql) richiama le procedure operative e annulla
+le scritture di prova. Eseguirlo a replay fermo.
+
+Per collaudare [recupera_ops.sql](sql/ops/recupera_ops.sql) lasciare `@run_id = NULL`. Lo script copia tre eventi della demo in una prova temporanea, ricostruisce due episodi, ripete il recupero e verifica che non ci siano duplicati. Il rollback finale elimina le righe della prova. I contatori IDENTITY possono avanzare.
+
+Se la prova termina in stato `errore` o `interrotta`, inserire il numero dell’esecuzione al posto di `NULL` in questo script e avviarlo da SSMS. Le due procedure aggiornano gli episodi usando solo gli eventi RAW già confermati. Se una fallisce, entrambe le modifiche vengono annullate.
+
+Il recupero lascia invariati stato della prova, registro, lotti e misure. Per ottenere un esperimento completo avvia un nuovo replay.
+
+</details>

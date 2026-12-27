@@ -157,6 +157,7 @@ class Broker(ThreadingHTTPServer):
             self.prefisso_disponibile += 1
             self.disponibili_oltre_prefisso.remove(self.prefisso_disponibile)
 
+    # Vedere il marcatore di chiusura non basta. Devono essere disponibili anche tutte le posizioni precedenti.
     def lotto_pronto(self, dopo):
         indice = bisect_right(self.chiusure, dopo)
         if indice < len(self.chiusure) and self.chiusure[indice] <= self.prefisso_disponibile:

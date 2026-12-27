@@ -15,6 +15,7 @@ SCENARI = (
 )
 
 
+# La stessa replica usa lo stesso seme in tutti gli scenari per confrontare D con E e F a parità di estrazioni.
 def piano(nome, repliche):
     parser = replay.parametri()
     for replica in range(1, repliche + 1):
@@ -58,6 +59,7 @@ def anteprima(db, numero):
         print(f"Spazio libero su {percorso} {spazio:.1f} GiB")
 
 
+# Una prova interrotta va rifatta. Mescolare versioni del codice renderebbe ambiguo il confronto.
 def completate(db, nome):
     if not db.execute("SELECT COL_LENGTH('replay.configurazioni','campagna')").fetchone()[0]:
         return {}

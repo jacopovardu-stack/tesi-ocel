@@ -90,6 +90,7 @@ def unico(relazioni, ruolo, evento):
     return next(iter(valori))
 
 
+# A parità di tempo storico serve un ordine stabile per assegnare le stesse posizioni in ogni replica.
 def leggi_eventi(db):
     # pyodbc non legge direttamente datetimeoffset. Restituiamo ISO 8601 in UTC.
     orario = "CONVERT(varchar(19), CAST(SWITCHOFFSET(ocel_time, '+00:00') AS datetime2(0)), 126) + 'Z'"
@@ -139,6 +140,7 @@ class Motore:
         self.ordine_per_articolo = {}
         self.articoli_per_collo = {}
 
+    # Un collo può interessare più ordini. I movimenti per ordine non vanno contati come tentativi sul collo.
     def applica(self, evento):
         if evento.tipo == APERTURA:
             return [self.apri_ordine(evento)]

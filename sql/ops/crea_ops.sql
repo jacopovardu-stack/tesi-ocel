@@ -70,6 +70,7 @@ BEGIN
     SET XACT_ABORT ON;
     BEGIN TRANSACTION;
 
+    -- Il filtro individua i colli interessati. Per contare i tentativi serve poi tutta la loro storia nel run.
     ;WITH colli AS (
         SELECT DISTINCT object_id
         FROM raw.eventi_oggetti
@@ -102,6 +103,7 @@ BEGIN
     JOIN raw.eventi u ON u.run_id = @run_id AND u.broker_position = s.ultimo
     LEFT JOIN raw.eventi c ON c.run_id = @run_id AND c.broker_position = s.chiusura;
 
+    -- Ricalcolare il totale evita di contare due volte un tentativo durante il recupero.
     UPDATE o SET numero_tentativi = s.tentativi, data_ultimo_tentativo = s.ultimo,
                  evento_chiusura = s.chiusura, data_chiusura = s.fine,
                  data_aggiornamento = SYSUTCDATETIME()
@@ -131,6 +133,7 @@ BEGIN
     SET XACT_ABORT ON;
     BEGIN TRANSACTION;
 
+    -- Il riordino documenta la richiesta. Solo il prelievo conferma che l’articolo è tornato disponibile.
     ;WITH articoli AS (
         SELECT DISTINCT object_id
         FROM raw.eventi_oggetti

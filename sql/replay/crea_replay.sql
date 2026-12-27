@@ -14,6 +14,7 @@ CREATE TABLE replay.esecuzioni_distribuite (
 );
 
 IF OBJECT_ID(N'replay.avanzamento', N'U') IS NULL
+-- I consumer procedono in autonomia. Il cursore di uno non certifica il lavoro dell’altro.
 CREATE TABLE replay.avanzamento (
     run_id bigint NOT NULL REFERENCES replay.esecuzioni_distribuite(run_id),
     percorso nvarchar(16) COLLATE Latin1_General_100_BIN2 NOT NULL,
@@ -22,6 +23,7 @@ CREATE TABLE replay.avanzamento (
 );
 
 IF OBJECT_ID(N'replay.registro_eccezioni', N'U') IS NULL
+-- Un singolo fallimento genera un movimento per ciascun ordine coinvolto.
 CREATE TABLE replay.registro_eccezioni (
     run_id bigint NOT NULL REFERENCES replay.esecuzioni_distribuite(run_id),
     posizione bigint NOT NULL,
@@ -62,6 +64,7 @@ CREATE TABLE replay.eventi_micro_batch (
 );
 
 IF OBJECT_ID(N'replay.stato_micro_batch', N'U') IS NULL
+-- Per ricostruire un taglio prendere l’ultimo stato di ogni ordine fino alla chiusura inclusa.
 CREATE TABLE replay.stato_micro_batch (
     run_id bigint NOT NULL,
     chiusura_ns bigint NOT NULL,
@@ -126,6 +129,7 @@ IF COL_LENGTH(N'replay.profili_raffica', N'ogni_finestre') IS NULL
         CONSTRAINT DF_raffica_frequenza DEFAULT (0) CHECK (ogni_finestre >= 0);
 
 IF OBJECT_ID(N'replay.misure_latenza', N'U') IS NULL
+-- Per confrontare i percorsi abbinare lo stesso evento della stessa esecuzione.
 CREATE TABLE replay.misure_latenza (
     run_id bigint NOT NULL REFERENCES replay.profili_broker(run_id),
     percorso nvarchar(16) COLLATE Latin1_General_100_BIN2 NOT NULL CHECK (percorso IN ('event-driven', 'micro-batch')),
@@ -178,6 +182,7 @@ JOIN replay.esecuzioni_distribuite r ON r.run_id=m.run_id;');
 
 -- Una configurazione per ogni nuova esecuzione. Le prove precedenti restano invariate.
 IF OBJECT_ID(N'replay.configurazioni', N'U') IS NULL
+-- Per i confronti appaiati tenere fissi campagna, modalità e replica e variare lo scenario.
 CREATE TABLE replay.configurazioni (
     run_id bigint PRIMARY KEY REFERENCES replay.esecuzioni_distribuite(run_id),
     finestra_minuti int NOT NULL CHECK (finestra_minuti > 0),

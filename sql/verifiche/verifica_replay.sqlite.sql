@@ -7,6 +7,7 @@ CREATE TABLE taglio (posizione INTEGER NOT NULL);
 INSERT INTO taglio VALUES (0);
 CREATE VIEW visibili AS
     SELECT * FROM archivio WHERE posizione <= (SELECT posizione FROM taglio);
+-- Espandere gli articoli dei soli eventi visibili riproduce le relazioni senza leggere il futuro.
 CREATE VIEW object_object AS
     SELECT DISTINCT v.oggetto AS ocel_source_id, a.value AS ocel_target_id,
            CASE v.tipo WHEN 'place order' THEN 'comprises' ELSE 'contains' END AS ocel_qualifier

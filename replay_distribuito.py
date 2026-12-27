@@ -46,6 +46,7 @@ def data_utc(testo):
     return istante.astimezone(timezone.utc)
 
 
+# La scala temporale governa il calendario degli invii. Le durate osservate sul PC restano reali.
 def configura(args):
     # Ogni processo esegue un solo piano temporale, condiviso tramite la CLI.
     global INIZIO, FINESTRA_NS, DURATA_NS
@@ -150,6 +151,7 @@ def finestre_raffica(confini, ogni):
     return tuple(t for i, t in enumerate(confini) if i == 0 or (ogni and i % ogni == 0))
 
 
+# Il passato inizializza lo stato. Solo il tratto successivo al precaricamento serve a misurare le latenze.
 def produci(args):
     piano, contesto = prepara_replay(args.raw)
     storico = [codifica(tempo, evento, contesto) for tempo, evento in piano if tempo < 0]
@@ -195,6 +197,7 @@ def avanza(db, run_id, percorso, posizione):
     """, (posizione, run_id, percorso))
 
 
+# Distinguere il ritardo già accumulato alla partenza dal tempo trascorso fra invio e pubblicazione.
 def misura(run_id, percorso, messaggio, ricezione, pubblicazione, inizio_elaborazione=None):
     chiusura = messaggio.get("chiusura_ns")
     if chiusura is None:
@@ -207,6 +210,7 @@ def misura(run_id, percorso, messaggio, ricezione, pubblicazione, inizio_elabora
     )
 
 
+# Il cursore di ricezione conta gli arrivi. La posizione da elaborare avanza solo quando non ci sono buchi.
 def messaggi_in_sequenza(indirizzo):
     ricevuti = 0
     prossimo = 1
@@ -266,6 +270,7 @@ def pubblica(db, args, messaggio, movimenti):
     return time.perf_counter_ns() if aggiornato or movimenti else None
 
 
+# RAW confermato permette di ricostruire OPS anche se il processo si ferma prima della pubblicazione.
 def consuma_eventi(args, db):
     motore = Motore()
     misure = []
@@ -299,6 +304,7 @@ def consuma_eventi(args, db):
             return misure
 
 
+# Un ordine invariato conserva lo stato precedente. Le righe di una finestra descrivono gli aggiornamenti.
 def consuma_finestre(args, db):
     motore = Motore()
     posizione = 0
@@ -347,6 +353,7 @@ def consuma_finestre(args, db):
             return misure
 
 
+# Ricalcolare a ogni taglio evita che un errore temporaneo passi inosservato dopo la consegna finale.
 def verifica(archivio, run_id, piano, aggiornamenti=0, *, con_ops=False):
     tempi = [tempo for tempo, _ in piano]
     dal = bisect_left(tempi, 0)
@@ -441,6 +448,7 @@ def termina(processo):
         processo.wait()
 
 
+# Ogni processo ha il proprio ciclo di vita. Un consumer fermo può lasciare gli altri in attesa del broker.
 def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, *, ritardo, raffica):
     percorso = Path(__file__).resolve()
     # Su Windows avvia il binario Python direttamente per gestire il PID del servizio.
@@ -531,6 +539,7 @@ def verifica_riordino(db, run_id, ritardo):
     print(f"[Riordino] Lotto completo pubblicato {ritardo_lotto:.0f} ms dopo la scadenza.")
 
 
+# Confrontare con gli invii distribuiti distingue il raggruppamento alla fonte dal normale servizio FIFO.
 def verifica_raffica(db, run_id, riferimento_run_id, args):
     confini = finestre_raffica(chiusure(), args.ogni_finestre)
     # Verifica gli ultimi N eventi di ogni finestra con una sola lettura.
