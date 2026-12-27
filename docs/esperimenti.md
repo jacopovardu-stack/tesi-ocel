@@ -9,7 +9,9 @@ delle esecuzioni scelte e controllare a parte gli eventi privi di pubblicazione.
 
 - **Tempo storico.** È la data dell'evento nel dataset. Determina a quale finestra appartiene.
 - **Tempo del replay.** Con fattore 60×, un'ora storica corrisponde a 60 secondi simulati. Il parametro predefinito `--velocita 2` dimezza l'attesa sul PC. Usa `--velocita 1` per osservare ogni finestra per un minuto.
-- **Tempo reale.** Il programma misura gli intervalli con l'orologio monotono del PC. Una pausa di 500 ms nel broker dura 500 ms reali. Il fattore del replay non si applica ai tempi di elaborazione.
+- **Tempo reale.** Il programma misura gli intervalli con l'orologio monotono del PC. A 120×, un ritardo artificiale di 500 ms vale 500 ms in modalità `stress` e 4,17 ms in `proporzionale`. La conversione riguarda trasporto, servizio FIFO e ritardo forzato. Python, SQL e Hop conservano i tempi effettivi.
+
+Nella vista `replay.latenze_replay`, `latenza_equivalente_storica_ms` moltiplica la latenza dalla scadenza pianificata alla pubblicazione per l’accelerazione. È una lettura sulla scala del log, non una previsione dei tempi in produzione.
 
 Il campo `scrittura_utc` viene valorizzato prima del commit. Per misurare la pubblicazione usa la vista `replay.latenze_replay`. I campioni vengono salvati al termine dei processi e la vista li esprime in millisecondi.
 

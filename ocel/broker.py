@@ -59,7 +59,10 @@ def richiesta(indirizzo, percorso, dati=None):
 
 class Broker(ThreadingHTTPServer):
     def __init__(self, servizio_ms=(0, 0), seme=42, ritardo=None, *,
-                 trasporto="baseline", distribuzione="lognormale"):
+                 trasporto="baseline", distribuzione="lognormale", divisore=1):
+        if not 0 < divisore < float("inf"):
+            raise ValueError("Divisore dei ritardi non valido.")
+        self.divisore = divisore
         if ritardo and trasporto != "baseline":
             raise ValueError("Il ritardo dimostrativo esclude il trasporto casuale.")
         super().__init__(("127.0.0.1", 0), Richieste)
@@ -80,6 +83,10 @@ class Broker(ThreadingHTTPServer):
         self.ritardo = ritardo
         self.posizione_trattenuta = None
 
+    def durata_ns(self, campione_ns):
+        # Si scala una sola volta, dopo il sorteggio e prima di pianificare la coda.
+        return round(campione_ns / self.divisore)
+
     def aggiungi(self, messaggi):
         with self.nuovi_dati:
             ingresso = perf_counter_ns()
@@ -87,11 +94,11 @@ class Broker(ThreadingHTTPServer):
                 posizione = len(self.messaggi) + 1
                 servizio = 0
                 if "invio_ns" in messaggio and "evento" in messaggio:
-                    servizio = self.generatore.randint(*self.servizio_ms) * MS
+                    servizio = self.durata_ns(self.generatore.randint(*self.servizio_ms) * MS)
                 # La ricezione HTTP resta osservabile. Solo gli eventi live
                 # subiscono trasporto simulato, mai storico o marcatori.
                 if self.trasporto and "invio_ns" in messaggio:
-                    ritardo = next(self.ritardi) if "evento" in messaggio else 0
+                    ritardo = self.durata_ns(next(self.ritardi)) if "evento" in messaggio else 0
                     messaggio.update(posizione=posizione, ingresso_broker_ns=ingresso,
                                      servizio_broker_ns=servizio, ritardo_trasporto_ns=ritardo)
                     self.messaggi.append(messaggio)
@@ -126,7 +133,7 @@ class Broker(ThreadingHTTPServer):
         posizione = self.posizione_trattenuta
         messaggio = self.messaggi[posizione - 1]
         previsto = messaggio["disponibile_broker_ns"]
-        rilascio = max(disponibile_confine, previsto) + self.ritardo.attesa_ms * MS
+        rilascio = max(disponibile_confine, previsto) + max(1, self.durata_ns(self.ritardo.attesa_ms * MS))
         messaggio.update(disponibile_broker_ns=rilascio, ritardo_trasporto_ns=rilascio - previsto)
         heappush(self.in_transito, (rilascio, posizione))
         self.posizione_trattenuta = None
@@ -229,6 +236,7 @@ if __name__ == "__main__":
     parser.add_argument("--seme", type=int, default=42)
     parser.add_argument("--trasporto", choices=PROFILI, default="baseline")
     parser.add_argument("--distribuzione", choices=DISTRIBUZIONI, default="lognormale")
+    parser.add_argument("--divisore", type=float, default=1)
     parser.add_argument("--trattieni", nargs=3, metavar=("EVENTO", "CONFINE_NS", "ATTESA_MS"))
     args = parser.parse_args()
     minimo, massimo = args.servizio_ms
@@ -244,7 +252,7 @@ if __name__ == "__main__":
         if ritardo.confine_ns <= 0 or ritardo.attesa_ms <= 0:
             parser.error("Il confine e l'attesa devono essere maggiori di zero.")
     with Broker(args.servizio_ms, args.seme, ritardo, trasporto=args.trasporto,
-                distribuzione=args.distribuzione) as broker:
+                distribuzione=args.distribuzione, divisore=args.divisore) as broker:
         host, porta = broker.server_address
         print(f"http://{host}:{porta}", flush=True)
         broker.serve_forever()

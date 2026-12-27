@@ -6,6 +6,24 @@ from ocel.broker import Broker, MS, RitardoTrasporto, ritardi_ns
 
 
 class TestTrasporto(unittest.TestCase):
+    def test_scala_temporale(self):
+        for divisore in (1, 120):
+            with self.subTest(divisore=divisore), Broker(
+                (600, 600), trasporto="ordinario", divisore=divisore
+            ) as b:
+                b.ritardi = iter([500 * MS])
+                with patch("ocel.broker.perf_counter_ns", return_value=100):
+                    b.aggiungi([dict(evento="A", invio_ns=90)])
+                arrivo = 100 + round(500 * MS / divisore)
+                fine = arrivo + round(600 * MS / divisore)
+                b.rendi_disponibili(fine - 1)
+                self.assertFalse(b.consegne)
+                b.rendi_disponibili(fine)
+                evento = b.consegne[0]
+                self.assertEqual(evento["ingresso_broker_ns"], 100)
+                self.assertEqual(evento["ritardo_trasporto_ns"], arrivo - 100)
+                self.assertEqual(evento["servizio_broker_ns"], fine - arrivo)
+
     def test_arrivi_e_confine(self):
         # A parte prima, B lo supera. Il marcatore è disponibile prima di A.
         with Broker((2, 2), trasporto="ordinario") as b:

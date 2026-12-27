@@ -86,6 +86,12 @@ CREATE TABLE replay.profili_broker (
     seme bigint NOT NULL
 );
 
+-- I profili conservano gli input originali. Le prove precedenti usavano stress.
+IF COL_LENGTH(N'replay.profili_broker', N'modalita_temporale') IS NULL
+    ALTER TABLE replay.profili_broker ADD modalita_temporale varchar(16) NOT NULL
+        CONSTRAINT DF_broker_modalita DEFAULT ('stress')
+        CHECK (modalita_temporale IN ('stress','proporzionale'));
+
 IF OBJECT_ID(N'replay.profili_riordino', N'U') IS NULL
 CREATE TABLE replay.profili_riordino (
     run_id bigint PRIMARY KEY REFERENCES replay.profili_broker(run_id),
@@ -147,9 +153,10 @@ CREATE TABLE replay.misure_latenza (
            AND (pubblicazione_ns IS NULL OR ricezione_ns <= pubblicazione_ns))
 );
 
-IF OBJECT_ID(N'replay.latenze_replay', N'V') IS NULL
-EXEC(N'CREATE VIEW replay.latenze_replay AS
-SELECT run_id, percorso, posizione, evento, chiusura_ns,
+-- La scala storica è una conversione di lettura. I timestamp restano immutati.
+IF COL_LENGTH(N'replay.latenze_replay', N'accelerazione') IS NULL
+EXEC(N'CREATE OR ALTER VIEW replay.latenze_replay AS
+SELECT m.run_id, percorso, posizione, evento, chiusura_ns,
        (invio_ns - pianificato_ns) / 1000000.0 AS ritardo_invio_ms,
        (ingresso_broker_ns - invio_ns) / 1000000.0 AS invio_a_broker_ms,
        (disponibile_broker_ns - ingresso_broker_ns - servizio_broker_ns - ritardo_trasporto_ns)
@@ -161,8 +168,13 @@ SELECT run_id, percorso, posizione, evento, chiusura_ns,
        (pubblicazione_ns - pianificato_ns) / 1000000.0 AS pianificato_a_pubblicazione_ms,
        posizione_arrivo,
        ritardo_trasporto_ns / 1000000.0 AS ritardo_trasporto_ms,
-       (inizio_elaborazione_ns - ricezione_ns) / 1000000.0 AS attesa_elaborazione_ms
-FROM replay.misure_latenza;');
+       (inizio_elaborazione_ns - ricezione_ns) / 1000000.0 AS attesa_elaborazione_ms,
+       b.modalita_temporale, r.fattore_replay * r.velocita AS accelerazione,
+       (pubblicazione_ns - pianificato_ns) / 1000000.0 * r.fattore_replay * r.velocita
+           AS latenza_equivalente_storica_ms
+FROM replay.misure_latenza m
+JOIN replay.profili_broker b ON b.run_id=m.run_id
+JOIN replay.esecuzioni_distribuite r ON r.run_id=m.run_id;');
 
 -- Una configurazione per ogni nuova esecuzione. Le prove precedenti restano invariate.
 IF OBJECT_ID(N'replay.configurazioni', N'U') IS NULL

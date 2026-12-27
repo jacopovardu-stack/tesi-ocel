@@ -56,6 +56,8 @@ def configura(args):
     if not (args.confronta_raffica or args.invia_raffica) and (
             args.eventi_raffica != EVENTI_RAFFICA or args.ogni_finestre):
         raise ValueError("Dimensione e frequenza richiedono --confronta-raffica.")
+    args.accelerazione = FATTORE_REPLAY * args.velocita
+    args.divisore = args.accelerazione if args.modalita_temporale == "proporzionale" else 1
     if args.replica < 1:
         raise ValueError("Replica non valida.")
     if args.fine <= args.inizio or args.finestra_minuti <= 0:
@@ -447,7 +449,7 @@ def esegui_processi(args, run_id, servizio_ms, attesa_coda_s, *, ritardo, raffic
         cartella_misure = Path(risorse.enter_context(TemporaryDirectory(prefix="ocel-misure-")))
         comando_broker = [
             python, "-u", str(percorso.parent / "ocel" / "broker.py"), "--seme", str(args.seme),
-            "--servizio-ms", *map(str, servizio_ms),
+            "--servizio-ms", *map(str, servizio_ms), "--divisore", str(args.divisore),
             "--trasporto", args.trasporto, "--distribuzione", args.distribuzione,
         ]
         if ritardo:
@@ -594,8 +596,10 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
         """, run_id, args.finestra_minuti, args.raw, args.replica, commit, impronta)
         db.cursor().executemany("INSERT INTO replay.avanzamento VALUES (?, ?, 0)",
                                 [(run_id, EVENT_DRIVEN), (run_id, MICRO_BATCH)])
-        db.execute("INSERT INTO replay.profili_broker VALUES (?, ?, ?, ?, ?)",
-                   (run_id, riferimento_run_id, *servizio_ms, args.seme))
+        db.execute("""INSERT INTO replay.profili_broker
+                       (run_id, riferimento_run_id, servizio_min_ms, servizio_max_ms, seme, modalita_temporale)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                   (run_id, riferimento_run_id, *servizio_ms, args.seme, args.modalita_temporale))
         if args.trasporto != "baseline":
             mediana, p95 = PROFILI[args.trasporto]
             if args.distribuzione == "uniforme":
@@ -612,12 +616,14 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
     stato = "errore"
     try:
         print(f"Esecuzione {run_id} | LOGISTICS_DWH.replay")
-        print(f"Replay {FATTORE_REPLAY}x | {INIZIO:%Y-%m-%d %H:%M:%S} - "
+        print(f"Replay {args.accelerazione:g}x | {args.modalita_temporale} | {INIZIO:%Y-%m-%d %H:%M:%S} - "
               f"{args.fine:%Y-%m-%d %H:%M:%S} UTC | {numero_finestre()} finestre "
               f"da {args.finestra_minuti} min | durata nominale "
               f"{DURATA_NS / NS / args.velocita:g} s", flush=True)
+        if args.divisore != 1:
+            print(f"[Tempo] Ritardi artificiali divisi per {args.divisore:g}. Tempi misurati sul PC inalterati.")
         if servizio_ms[1]:
-            print(f"[Broker] Coda FIFO con servizio {servizio_ms[0]}-{servizio_ms[1]} ms per evento "
+            print(f"[Broker] Coda FIFO con servizio {servizio_ms[0]/args.divisore:g}-{servizio_ms[1]/args.divisore:g} ms per evento "
                   f"e seme {args.seme}.", flush=True)
         attesa_coda_s = sum(t >= 0 for t, _ in piano) * servizio_ms[1] * MS / NS
         if args.trasporto != "baseline":
@@ -628,9 +634,10 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
             print(f"[Trasporto] {args.trasporto}, {args.distribuzione}, seme {args.seme}.")
         if ritardo:
             attesa_coda_s += ritardo.attesa_ms * MS / NS
-            print(f"[Broker] Trattiene {ritardo.evento} fino a {ritardo.attesa_ms} ms dopo il marcatore "
+            print(f"[Broker] Trattiene {ritardo.evento} fino a {ritardo.attesa_ms/args.divisore:g} ms dopo il marcatore "
                   f"delle {ora_log(ritardo.confine_ns):%H:%M} UTC.", flush=True)
-        misure = esegui_processi(args, run_id, servizio_ms, attesa_coda_s, ritardo=ritardo, raffica=raffica)
+        misure = esegui_processi(args, run_id, servizio_ms, attesa_coda_s / args.divisore,
+                                 ritardo=ritardo, raffica=raffica)
         # Le scritture di misura arrivano dopo il completamento di entrambi i consumer.
         with db:
             db.cursor().executemany("""
@@ -758,7 +765,9 @@ def parametri():
     parser.add_argument("--fine", type=data_utc, default=FINE_DEMO, help="Fine esclusa, ISO 8601 con fuso.")
     parser.add_argument("--finestra-minuti", type=int, default=60, help="Minuti storici per lotto (default 60).")
     parser.add_argument("--servizio-ms", nargs=2, type=int, metavar=("MIN", "MAX"),
-                        help="Tempo di servizio FIFO per evento in millisecondi reali.")
+                        help="Tempo di servizio FIFO per evento in ms prima della scala temporale.")
+    parser.add_argument("--modalita-temporale", choices=("stress", "proporzionale"), default="stress",
+                        help="Stress mantiene i ritardi artificiali. Proporzionale li divide per 60 x velocità.")
     parser.add_argument("--velocita", type=numero_positivo, default=2.0,
                         help="Fattore di accelerazione del replay (default 2).")
     scenari = parser.add_mutually_exclusive_group()
