@@ -50,6 +50,19 @@ non contiene abbastanza eventi, il confronto si ferma prima di creare le due ese
 Attendere la verifica di eventi, posizioni dei consumer, stati, movimenti, RAW e OPS.
 Il `run_id` identifica il replay, `--replica` serve per raggruppare le ripetizioni.
 
+## Campagna sulla demo
+
+`python campagna.py` mostra il piano e stima lo spazio RAW senza scrivere dati.
+`python campagna.py --avvia` esegue cinque repliche (semi 42–46) in entrambe le modalità.
+Per una prima replica aggiungere `--repliche 1`. Ripetendo il comando senza questo limite
+si completano le prove mancanti. Usare un solo processo alla volta e `--nome demo02`
+per una campagna indipendente. I risultati restano in SQL Server, senza avviare Hop.
+
+A è il riferimento senza ritardi artificiali. B e C usano trasporto degradato e critico.
+D aggiunge a B il servizio FIFO 350–850 ms. E e F confrontano con D rispettivamente
+una raffica da dieci eventi e due da cinque. In A la modalità temporale non cambia il carico.
+La tabella `replay.configurazioni` identifica campagna, scenario e replica.
+
 ## Apache Hop
 
 Registrare la cartella `hop` come progetto `tesi-ocel`. Selezionare l’ambiente `DEV`

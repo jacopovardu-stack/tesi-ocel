@@ -190,3 +190,7 @@ CREATE TABLE replay.configurazioni (
     autenticazione nvarchar(40) NOT NULL,
     cifrata bit NOT NULL
 );
+
+-- I replay manuali mantengono entrambi i campi a NULL.
+IF COL_LENGTH(N'replay.configurazioni', N'campagna') IS NULL
+    ALTER TABLE replay.configurazioni ADD campagna nvarchar(64) NULL, scenario char(1) NULL;

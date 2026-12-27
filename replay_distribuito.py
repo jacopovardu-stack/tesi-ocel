@@ -594,6 +594,9 @@ def esegui(db, args, piano, servizio_ms, *, riferimento_run_id=None, ritardo=Non
                    CASE WHEN encrypt_option='TRUE' THEN 1 ELSE 0 END
             FROM sys.dm_exec_connections WHERE session_id=@@SPID
         """, run_id, args.finestra_minuti, args.raw, args.replica, commit, impronta)
+        if getattr(args, "campagna", None):
+            db.execute("UPDATE replay.configurazioni SET campagna=?, scenario=? WHERE run_id=?",
+                       args.campagna, args.scenario, run_id)
         db.cursor().executemany("INSERT INTO replay.avanzamento VALUES (?, ?, 0)",
                                 [(run_id, EVENT_DRIVEN), (run_id, MICRO_BATCH)])
         db.execute("""INSERT INTO replay.profili_broker
@@ -705,7 +708,7 @@ def stampa_confronto(db, prove):
             print(f"  lotto delle {ora_log(chiusura):%Y-%m-%d %H:%M:%S} UTC pubblicato {ritardo:.0f} ms dopo il confine previsto")
 
 
-def avvia(args):
+def avvia(args, *, riferimento_raffica=None):
     print(f"Sorgente: SQL Server {SERVER}/OCEL_SOURCE", flush=True)
     piano, args.contesto = prepara_replay(args.raw)
     servizio = args.servizio_ms or SERVIZIO_CODA_MS
@@ -741,9 +744,11 @@ def avvia(args):
                 db.execute(raw.SCHEMA.read_text(encoding="utf-8"))
                 ops.prepara(db)
         if args.confronta_raffica:
-            riferimento = esegui(db, args, piano, servizio)
+            # Nella campagna D è già la prova distribuita per E e F.
+            riferimento = riferimento_raffica or esegui(db, args, piano, servizio)
             carico = esegui(db, args, piano, servizio, riferimento_run_id=riferimento, raffica=True)
             stampa_confronto(db, ((riferimento, "FIFO a invii distribuiti"), (carico, "FIFO con raffica")))
+            return carico
         elif args.confronta_latenza:
             base = esegui(db, args, piano, SERVIZIO_BASE_MS)
             carico = esegui(db, args, piano, servizio, riferimento_run_id=base)
